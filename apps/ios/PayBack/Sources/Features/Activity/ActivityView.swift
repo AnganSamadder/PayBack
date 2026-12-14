@@ -860,7 +860,7 @@ struct HistoryView: View {
                                         Image(systemName: "checkmark.circle.fill")
                                             .foregroundStyle(.green)
                                             .font(.caption)
-                                    } else if e.settledSplits.count > 0 {
+                                    } else if store.hasSettledDebtor(in: e) {
                                         Image(systemName: "clock.circle.fill")
                                             .foregroundStyle(AppTheme.settlementOrange)
                                             .font(.caption)

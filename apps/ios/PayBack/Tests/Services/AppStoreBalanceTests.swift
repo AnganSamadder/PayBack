@@ -98,6 +98,7 @@ final class AppStoreBalanceTests: XCTestCase {
                 participantNames: Dictionary(uniqueKeysWithValues: selection.members.map { ($0.id, $0.name) }),
                 currencyCode: "USD"
             )
+            XCTAssertFalse(sut.hasSettledDebtor(in: expense))
             try await sut.addExpenseAndSync(expense, directExpenseLedger: ledger)
             let participants = await mockExpenseCloudService.participants(for: expense.id)
             XCTAssertEqual(Set(try XCTUnwrap(participants).map(\.memberId)), [me.id, friend.id])
@@ -109,6 +110,27 @@ final class AppStoreBalanceTests: XCTestCase {
         XCTAssertEqual(Set(saved.map(\.groupId)).count, 1)
         XCTAssertEqual(sut.expenses(forFriend: friend).count, 2)
         XCTAssertEqual(sut.netBalance(forFriend: friend), 25.88, accuracy: 0.001)
+    }
+
+    func testHistoryIgnoresSettledPayerAliasUntilADebtorPays() {
+        let payer = UUID()
+        let alias = UUID()
+        let me = sut.currentUser.id
+        let friend = UUID()
+        var expense = Expense(
+            groupId: UUID(), description: "Lunch", totalAmount: 15,
+            paidByMemberId: payer, involvedMemberIds: [alias, me, friend],
+            splits: [
+                ExpenseSplit(memberId: alias, amount: 0, isSettled: true),
+                ExpenseSplit(memberId: me, amount: 10),
+                ExpenseSplit(memberId: friend, amount: 5)
+            ],
+            financialIdentityMap: [alias: payer]
+        )
+
+        XCTAssertFalse(sut.hasSettledDebtor(in: expense))
+        expense.splits[1].isSettled = true
+        XCTAssertTrue(sut.hasSettledDebtor(in: expense))
     }
 
     func testCurrentUserPayerWithoutOwnSplitAppearsInFriendAndActivityLists() {

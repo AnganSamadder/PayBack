@@ -37,7 +37,7 @@ struct ExpenseDetailView: View {
 
     // At least one debtor has settled — show unsettle option
     private var anyDebtorSettled: Bool {
-        debtSplits.contains { $0.isSettled }
+        store.hasSettledDebtor(in: expense)
     }
 
     // Non-payer: the current user's own split (nil if user is payer)

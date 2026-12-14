@@ -3719,6 +3719,12 @@ func completeAuthentication(id: String, email: String, name: String?) {
         })
     }
 
+    func hasSettledDebtor(in expense: Expense) -> Bool {
+        expense.splits.contains {
+            $0.isSettled && !areSamePerson($0.memberId, expense.paidByMemberId, in: expense)
+        }
+    }
+
     func expensesInvolvingCurrentUser() -> [Expense] {
         return expenses
             .filter { expense in

@@ -3,17 +3,65 @@ import SwiftUI
 import Vision
 @testable import PayBack
 
-/// Render real screens with the pre-currency persisted-data shape. Ordinary
-/// model fixtures default to USD and cannot reproduce this upgrade regression.
+/// Render real screens with older records alongside the current save format.
 @MainActor
 final class LegacyMoneyScreenTests: XCTestCase {
-    func testLegacyFriendsAndDashboardKeepCompactBalances() async throws {
-        let store = AppStore(
+    private func makeStore() -> AppStore {
+        AppStore(
             persistence: MockPersistenceService(), accountService: MockAccountServiceForAppStore(),
             expenseCloudService: MockExpenseCloudServiceForAppStore(), groupCloudService: MockGroupCloudServiceForAppStore(),
             linkRequestService: MockLinkRequestServiceForAppStore(), inviteLinkService: MockInviteLinkServiceForTests(),
             skipClerkInit: true
         )
+    }
+
+    private func makeWindow() throws -> (UIWindow, UIWindow?) {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let previousWindow = scene.windows.first(where: \.isKeyWindow)
+        previousWindow?.endEditing(true)
+        return (window, previousWindow)
+    }
+
+    func testHistoryAndFriendBalanceShowPayersOutsideTheirOwnSplit() async throws {
+        let store = makeStore()
+        let me = store.currentUser
+        let friend = GroupMember(name: "Alex")
+        let ledger = SpendingGroup(name: "Alex", members: [me, friend], isDirect: true)
+        store.groups = [ledger]
+        store.friends = [AccountFriend(memberId: friend.id, name: friend.name, status: "manual")]
+        // The older record omits the payer. A new record includes the payer with a zero share.
+        let coffee = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+            group: ledger, participants: [me], splits: [ExpenseSplit(memberId: me.id, amount: 15)],
+            payerId: friend.id
+        ))
+        store.expenses = [
+            Expense(groupId: ledger.id, description: "Dinner", totalAmount: 40.88,
+                    paidByMemberId: me.id, involvedMemberIds: [friend.id],
+                    splits: [ExpenseSplit(memberId: friend.id, amount: 40.88)],
+                    contextKind: .direct, currencyCode: "USD"),
+            Expense(groupId: ledger.id, description: "Coffee", totalAmount: 15,
+                    paidByMemberId: friend.id, involvedMemberIds: coffee.members.map(\.id),
+                    splits: coffee.splits, contextKind: .direct, currencyCode: "USD")
+        ]
+
+        let (window, previousWindow) = try makeWindow()
+        defer { window.isHidden = true; previousWindow?.makeKey() }
+
+        let history = HistoryView(onExpenseTap: { _ in }).environmentObject(store)
+        let historyText = try await render(history, in: window, name: "History with two payers")
+        XCTAssertTrue(historyText.contains("Dinner"), historyText)
+        XCTAssertTrue(historyText.contains("Coffee"), historyText)
+        let detail = FriendDetailView(friend: friend).environmentObject(store)
+        let detailText = try await render(detail, in: window, name: "Friend balance after Coffee")
+        XCTAssertTrue(detailText.contains("You get"), detailText)
+        XCTAssertTrue(detailText.contains("25.88"), detailText)
+    }
+
+    /// Ordinary model fixtures default to USD. Use the pre-currency shape to test upgrades.
+    func testLegacyFriendsAndDashboardKeepCompactBalances() async throws {
+        let store = makeStore()
         let friend = GroupMember(name: "Alex")
         let emptyFriend = GroupMember(name: "Chris")
         let group = SpendingGroup(name: "Weekend Trip", members: [store.currentUser, friend])
@@ -26,11 +74,7 @@ final class LegacyMoneyScreenTests: XCTestCase {
                     currencyCode: nil)
         }
 
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
-        let previousWindow = scene.windows.first(where: \.isKeyWindow)
-        previousWindow?.endEditing(true)
+        let (window, previousWindow) = try makeWindow()
         defer { window.isHidden = true; previousWindow?.makeKey() }
 
         let friends = FriendsTabView(path: .constant([]), selectedRootTab: .constant(0)).environmentObject(store)
