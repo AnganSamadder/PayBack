@@ -240,7 +240,10 @@ struct AddExpenseView: View {
 
     private var saveValidationMessage: String? {
         guard let payerId else { return "Choose who paid for this expense." }
-        guard participants.contains(where: { $0.id == payerId }) else { return "Include the person who paid in the split." }
+        let splits = computedSplits()
+        guard AddExpenseFlowLogic.saveSelection(
+            group: group, participants: participants, splits: splits, payerId: payerId
+        ) != nil else { return "Include the person who paid in the split." }
         if case .failure(let error) = splitAllocation { return error.localizedDescription }
         if subexpenses.contains(where: { !$0.amount.isFinite || $0.amount < 0 || ExpenseMoneyLogic.cents($0.amount) == nil }) {
             return "Subexpenses must use finite, nonnegative USD amounts in whole cents."
@@ -249,7 +252,7 @@ struct AddExpenseView: View {
             description: descriptionText,
             totalAmount: totalAmount,
             participantCount: participants.count,
-            splitCount: computedSplits().count
+            splitCount: splits.count
         )
     }
 
@@ -267,8 +270,6 @@ struct AddExpenseView: View {
             }
             return
         }
-        let splits = computedSplits()
-
         // DEDUPLICATION: Check for exact/similar duplicates unless skipped
         if !skipDupeCheck {
             let existing = store.expenses.first { e in
@@ -285,17 +286,19 @@ struct AddExpenseView: View {
             }
         }
 
-        guard let payerId else { return }
+        guard let payerId, let selection = AddExpenseFlowLogic.saveSelection(
+            group: group, participants: participants, splits: computedSplits(), payerId: payerId
+        ) else { return }
         let expense = Expense(
             groupId: group.id,
             description: descriptionText,
             date: date,
             totalAmount: Double(ExpenseMoneyLogic.cents(totalAmount) ?? 0) / 100,
             paidByMemberId: payerId,
-            involvedMemberIds: participants.map(\.id),
-            splits: splits,
+            involvedMemberIds: selection.members.map(\.id),
+            splits: selection.splits,
             contextKind: expenseContextKind,
-            participantNames: Dictionary(uniqueKeysWithValues: participants.map { ($0.id, $0.name) }),
+            participantNames: Dictionary(uniqueKeysWithValues: selection.members.map { ($0.id, $0.name) }),
             // Filter out zero-amount subexpenses; a single item is semantically a plain expense
             subexpenses: { let f = subexpenses.filter { $0.amount > 0.001 }; return f.count >= 2 ? f : nil }(),
             notes: notesText,
@@ -1132,6 +1135,18 @@ enum AddExpensePayerLogic {
 }
 
 enum AddExpenseFlowLogic {
+    static func saveSelection(
+        group: SpendingGroup, participants: [GroupMember], splits: [ExpenseSplit], payerId: UUID
+    ) -> (members: [GroupMember], splits: [ExpenseSplit])? {
+        if participants.contains(where: { $0.id == payerId }) { return (participants, splits) }
+        guard group.isDirect == true, group.members.count == 2, participants.count == 1,
+              let payer = group.members.first(where: { $0.id == payerId }),
+              group.members.contains(where: { $0.id == participants[0].id }) else { return nil }
+        // Direct writes require identical member sets. The payer owes nothing to themselves.
+        let paid = ExpenseSplit(memberId: payerId, amount: 0, isSettled: true)
+        return (participants + [payer], splits + [paid])
+    }
+
     enum SwipeUpBehavior: Equatable {
         case showConfirm
         case saveDirectly

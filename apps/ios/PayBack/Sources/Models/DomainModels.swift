@@ -137,6 +137,12 @@ struct Expense: Identifiable, Codable, Hashable, Sendable {
     /// Portable imports and mutation DTOs never accept it as authority.
     let financialIdentityMap: [UUID: UUID]?
 
+    /// Older records may list only the people taking a share. Keep their raw rows intact.
+    func involvesMember(where matches: (UUID) -> Bool) -> Bool {
+        matches(paidByMemberId) || involvedMemberIds.contains(where: matches) ||
+            splits.contains { matches($0.memberId) }
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, groupId, contextKind, description, date, totalAmount, paidByMemberId, involvedMemberIds, splits, isSettled, participantNames, isDebug, subexpenses, notes, ownerEmail, ownerAccountId, currencyCode, financialIdentityMap
     }
