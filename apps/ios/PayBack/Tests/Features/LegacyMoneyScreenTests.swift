@@ -74,6 +74,11 @@ final class LegacyMoneyScreenTests: XCTestCase {
         XCTAssertTrue(groupText.contains("Parking"), groupText)
         XCTAssertFalse(groupText.contains("Coffee"), groupText)
         XCTAssertFalse(groupText.contains("Dinner"), groupText)
+
+        let picker = SettleModal(group: trip).environmentObject(store)
+        let pickerText = try await render(picker, in: window, name: "Unpaid shares after conversion")
+        XCTAssertTrue(pickerText.contains("Coffee"), pickerText)
+        XCTAssertFalse(pickerText.contains("1/2 settled"), pickerText)
     }
 
     func testRepaidDirectExpenseDoesNotAskPayerToCollectAgainForAnOldZeroShare() async throws {

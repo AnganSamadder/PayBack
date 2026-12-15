@@ -228,6 +228,7 @@ struct GroupDetailView: View {
         let mySettled = store.isMe(exp.paidByMemberId, in: exp)
             ? allOthersSettled
             : mySplitSummary.isFullySettled
+        let progress = store.groupSettlementProgress(in: exp)
 
         return HStack {
             VStack(alignment: .leading) {
@@ -242,7 +243,7 @@ struct GroupDetailView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 14))
                             .foregroundStyle(.green)
-                    } else if exp.settledSplits.count > 0 {
+                    } else if progress != nil {
                         Image(systemName: "clock.circle.fill")
                             .font(.system(size: 14))
                             .foregroundStyle(AppTheme.settlementOrange)
@@ -281,8 +282,8 @@ struct GroupDetailView: View {
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
-                } else if !exp.isSettled && exp.settledSplits.count > 0 {
-                    Text("\(exp.settledSplits.count)/\(exp.splits.count) settled")
+                } else if !exp.isSettled, let progress {
+                    Text(progress)
                         .font(.caption)
                         .foregroundStyle(AppTheme.settlementText)
                 }
@@ -906,7 +907,7 @@ private struct SettleConfirmationView: View {
 }
 
 // MARK: - Settle Modal
-private struct SettleModal: View {
+struct SettleModal: View {
     @EnvironmentObject var store: AppStore
     let group: SpendingGroup
     @Environment(\.dismiss) var dismiss
@@ -998,14 +999,11 @@ private struct SettleModal: View {
     }
 
     var unsettledExpenses: [Expense] {
-        let allExpenses = store.expenses(in: group.id)
-        let filtered = allExpenses.filter { expense in
-            // Show expenses where ANY of the current user's equivalent splits are still unsettled.
-            let mySplits = expense.splits.filter { store.isMe($0.memberId, in: expense) }
-            return mySplits.contains { !$0.isSettled }
+        store.expenses(in: group.id).filter { expense in
+            store.groupSettlementSplits(in: expense).contains {
+                !$0.isSettled && store.isMe($0.memberId, in: expense)
+            }
         }
-
-        return filtered
     }
 
     var selectedTotal: Double {
@@ -1119,11 +1117,11 @@ private struct SettleModal: View {
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.secondary)
 
-                    if expense.settledSplits.count > 0 {
+                    if let progress = store.groupSettlementProgress(in: expense) {
                         Text("•")
                             .foregroundStyle(.secondary)
 
-                        Text("\(expense.settledSplits.count)/\(expense.splits.count) settled")
+                        Text(progress)
                             .font(.system(.caption, design: .rounded))
                             .foregroundStyle(AppTheme.settlementText)
                     }

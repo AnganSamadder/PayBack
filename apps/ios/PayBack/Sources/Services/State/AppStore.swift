@@ -3725,6 +3725,19 @@ func completeAuthentication(id: String, email: String, name: String?) {
         }
     }
 
+    func groupSettlementSplits(in expense: Expense) -> [ExpenseSplit] {
+        // Direct purchases can remain attached to a group after conversion.
+        guard isDirectExpense(expense) else { return expense.splits }
+        return expense.splits.filter { !areSamePerson($0.memberId, expense.paidByMemberId, in: expense) }
+    }
+
+    func groupSettlementProgress(in expense: Expense) -> String? {
+        let rows = groupSettlementSplits(in: expense)
+        let paid = rows.filter(\.isSettled).count
+        guard paid > 0, paid < rows.count else { return nil }
+        return "\(paid)/\(rows.count) settled"
+    }
+
     func isSettledForDisplay(_ expense: Expense) -> Bool {
         if expense.isSettled { return true }
         // Older direct expenses can still have an open $0 payer row after repayment.

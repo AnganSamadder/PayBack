@@ -171,11 +171,14 @@ final class AppStoreBalanceTests: XCTestCase {
             contextKind: .direct, financialIdentityMap: [payerAlias: payer]
         )
         XCTAssertFalse(sut.isSettledForDisplay(expense), "A second debt is still open")
+        XCTAssertEqual(sut.groupSettlementProgress(in: expense), "1/2 settled")
         expense.splits[2].isSettled = true
         XCTAssertTrue(sut.isSettledForDisplay(expense))
+        XCTAssertNil(sut.groupSettlementProgress(in: expense))
         XCTAssertFalse(expense.isSettled)
         expense.contextKind = .group
         XCTAssertFalse(sut.isSettledForDisplay(expense), "Group settlement rules are unchanged")
+        XCTAssertEqual(sut.groupSettlementProgress(in: expense), "2/3 settled")
     }
 
     func testHistoryIgnoresSettledPayerAliasUntilADebtorPays() {

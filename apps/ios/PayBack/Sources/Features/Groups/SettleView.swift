@@ -78,7 +78,7 @@ struct SettleView: View {
 
     private var unsettledExpenses: [Expense] {
         store.expenses(in: group.id).filter {
-            !$0.isSettled && !store.isSettlementPending(for: $0.id)
+            !store.isSettledForDisplay($0) && !store.isSettlementPending(for: $0.id)
         }
     }
 
@@ -185,11 +185,11 @@ struct SettleView: View {
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.secondary)
 
-                    if expense.settledSplits.count > 0 {
+                    if let progress = store.groupSettlementProgress(in: expense) {
                         Text("•")
                             .foregroundStyle(.secondary)
 
-                        Text("\(expense.settledSplits.count)/\(expense.splits.count) settled")
+                        Text(progress)
                             .font(.system(.caption, design: .rounded))
                             .foregroundStyle(AppTheme.settlementOrange)
                     }
