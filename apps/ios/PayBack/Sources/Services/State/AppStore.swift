@@ -86,6 +86,13 @@ final class AppStore: ObservableObject {
         let settled: Bool
     }
 
+    @Published var purchaseInbox = PurchaseInboxSnapshot.empty
+    @Published var purchaseInboxError: String?
+    @Published var isLoadingPurchases = false
+    var purchaseRequestID = UUID()
+    @Published var purchaseDataGeneration = UUID()
+    let purchaseCloudService: any PurchaseCloudService
+
     @Published var groups: [SpendingGroup]
     @Published var expenses: [Expense]
     @Published var currentUser: GroupMember
@@ -193,6 +200,7 @@ final class AppStore: ObservableObject {
     init(
         persistence: PersistenceServiceProtocol = PersistenceService.shared,
         accountService: AccountService = Dependencies.current.accountService,
+        purchaseCloudService: any PurchaseCloudService = Dependencies.current.purchaseService,
         expenseCloudService: ExpenseCloudService = Dependencies.current.expenseService,
         groupCloudService: GroupCloudService = Dependencies.current.groupService,
         linkRequestService: LinkRequestService = Dependencies.current.linkRequestService,
@@ -208,6 +216,7 @@ final class AppStore: ObservableObject {
 
         self.persistence = persistence
         self.accountService = accountService
+        self.purchaseCloudService = purchaseCloudService
         self.expenseCloudService = expenseCloudService
         self.groupCloudService = groupCloudService
         self.linkRequestService = linkRequestService
@@ -502,6 +511,7 @@ final class AppStore: ObservableObject {
         // It is not scoped by backend or account, so it must never cross this boundary.
         cancelClearAllDataWork()
         dataEpoch = UUID()
+        resetPurchaseInbox()
         isImporting = false
         isLinkingProcessing = false
         linkingRecoveryMessage = nil
@@ -884,6 +894,7 @@ func completeAuthentication(id: String, email: String, name: String?) {
         // retries must stop even while Clerk or Convex sign-out is still in flight.
         cancelClearAllDataWork()
         dataEpoch = UUID()
+        resetPurchaseInbox()
         isImporting = false
         isLinkingProcessing = false
         linkingRecoveryMessage = nil
@@ -989,6 +1000,7 @@ func completeAuthentication(id: String, email: String, name: String?) {
     func clearAllUserData() {
         guard !isClearingAllData else { return }
         isClearingAllData = true
+        resetPurchaseInbox()
         clearAllDataErrorMessage = nil
         let initiatingAccountId = session?.account.id
         let initiatingEpoch = dataEpoch
@@ -2095,11 +2107,20 @@ func completeAuthentication(id: String, email: String, name: String?) {
     @MainActor
     func addExpenseAndSync(
         _ expense: Expense,
-        directExpenseLedger: SpendingGroup? = nil
+        directExpenseLedger: SpendingGroup? = nil,
+        purchaseSources: [PurchaseSourceReference] = []
     ) async throws {
         try Task.checkCancellation()
         guard latestExpenseUpsertMutationIds[expense.id] == nil else {
             throw PurchaseFlowError.actionable("This expense is already being saved.")
+        }
+        if !purchaseSources.isEmpty {
+            guard session != nil, !isImporting, !isClearingAllData,
+                  purchaseSources.count <= PurchaseBill.limit,
+                  Set(purchaseSources.map(\.id)).count == purchaseSources.count,
+                  purchaseSources.allSatisfy({ !$0.id.isEmpty && $0.revision.isFinite && $0.revision >= 0 && $0.revision.rounded() == $0.revision }) else {
+                throw PurchaseFlowError.actionable("Sign in and refresh this purchase before saving.")
+            }
         }
         if let directExpenseLedger {
             guard directExpenseLedger.isDirect == true, directExpenseLedger.id == expense.groupId else {
@@ -2107,6 +2128,7 @@ func completeAuthentication(id: String, email: String, name: String?) {
             }
         }
 
+        let purchaseGeneration = purchaseDataGeneration
         var expenseToStore = expense
         if expenseToStore.ownerEmail == nil || expenseToStore.ownerAccountId == nil {
             expenseToStore.ownerEmail = session?.account.email
@@ -2147,10 +2169,12 @@ func completeAuthentication(id: String, email: String, name: String?) {
 
         do {
             let saved = try await retryPolicy.execute {
+                guard purchaseSources.isEmpty || self.purchaseDataGeneration == purchaseGeneration else { throw CancellationError() }
                 guard self.isCurrentExpenseUpsert(expenseToStore.id, token: mutationToken, context: mutationContext) else { throw CancellationError() }
-                return try await self.expenseCloudService.saveExpense(expenseToStore, participants: participants, expectedAccountId: mutationContext.accountId ?? "")
+                return try await self.expenseCloudService.saveExpense(expenseToStore, participants: participants, expectedAccountId: mutationContext.accountId ?? "", purchaseSources: purchaseSources)
             }
             try Task.checkCancellation()
+            guard purchaseSources.isEmpty || purchaseGeneration == purchaseDataGeneration else { throw CancellationError() }
             try acknowledgeExpenseUpsert(saved, expenseId: expenseToStore.id, token: mutationToken, context: mutationContext)
             commitDirectExpenseLedgerIfNeeded(saved.group ?? directExpenseLedger)
             persistCurrentState()

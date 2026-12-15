@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 
 struct ReceiptIntakeView: View {
+    var onImported: ((ImportedPurchase) -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -61,7 +62,9 @@ struct ReceiptIntakeView: View {
                         reading = ReceiptReading()
                         reviewing = true
                     }.font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                    Label("PayBack reads receipts on this device. It won’t save the photo or original text.", systemImage: "lock.fill")
+                    Label(onImported == nil
+                        ? "PayBack reads receipts on this device. It won’t save the photo or original text."
+                        : "Review the items before adding them to your private inbox. Your photo stays on this device.", systemImage: "lock.fill")
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
                 }
@@ -80,7 +83,7 @@ struct ReceiptIntakeView: View {
                 }
             }
             .navigationDestination(isPresented: $reviewing) {
-                ReceiptReview(reading: reading, sourceText: text) { dismiss() }
+                ReceiptReview(reading: reading, sourceText: text, onImported: onImported) { dismiss() }
             }
         }
         .task(id: photo) {
@@ -108,6 +111,7 @@ struct ReceiptIntakeView: View {
         }
         .onChange(of: store.session?.account.id) { _, _ in dismiss() }
         .onChange(of: store.dataEpoch) { _, _ in dismiss() }
+        .onChange(of: store.purchaseDataGeneration) { _, _ in if onImported != nil { dismiss() } }
     }
 
     private func read() {
@@ -124,6 +128,7 @@ private struct ReceiptReview: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var textSize
     let sourceText: String
+    let onImported: ((ImportedPurchase) -> Void)?
     let warnings: [String]
     let allowsCalculatedTotal: Bool
     let onFinished: () -> Void
@@ -132,11 +137,17 @@ private struct ReceiptReview: View {
     @State private var items: [ReceiptEntryItem]
     @State private var adjustments: ReceiptAdjustmentFields
     @State private var total: String
+    @State private var requestID = UUID().uuidString
+    @State private var keepText = false
+    @State private var saving = false
+    @State private var saveTask: Task<Void, Never>?
     @State private var bill: PurchaseBill?
     @State private var message: String?
     @FocusState private var field: ReceiptInputField?
 
-    init(reading: ReceiptReading, sourceText: String, onFinished: @escaping () -> Void) {
+    init(reading: ReceiptReading, sourceText: String, onImported: ((ImportedPurchase) -> Void)?,
+         onFinished: @escaping () -> Void) {
+        self.onImported = onImported
         self.sourceText = sourceText
         self.warnings = reading.warnings
         self.allowsCalculatedTotal = reading.allowsCalculatedTotal
@@ -221,10 +232,14 @@ private struct ReceiptReview: View {
                     DisclosureGroup("Original text") {
                         Text(sourceText).font(.callout).textSelection(.enabled)
                     }
+                    if onImported != nil { Toggle("Keep text in my private inbox", isOn: $keepText) }
                 }
             }
         }
+        .disabled(saving)
         .purchaseTitle("Check receipt")
+        .navigationBarBackButtonHidden(saving)
+        .interactiveDismissDisabled(saving)
         .fullScreenCover(item: $bill) { checked in
             PurchaseSplitComposer(bill: checked, onFinished: onFinished)
         }
@@ -243,19 +258,18 @@ private struct ReceiptReview: View {
                 } else {
                     Label("Receipt total • \(PurchaseStyle.money(calculatedTotal ?? 0))", systemImage: "lock.fill").font(.footnote).foregroundStyle(.secondary)
                 }
-                PurchaseAction(title: "Choose people", icon: "arrow.right") {
-                    field = nil
-                    do { bill = try PurchaseBill(receipt: input()) }
-                    catch { message = PurchaseFlowError.message(for: error) }
-                }
-                .disabled(store.isClearingAllData || validation != nil)
+                PurchaseAction(title: saving ? "Adding…" : (onImported == nil ? "Choose people" : "Add to inbox & split"),
+                               icon: "arrow.right", busy: saving) { save() }
+                .disabled(saving || store.isClearingAllData || validation != nil)
                 .accessibilityIdentifier("receipt.add")
             }.purchaseFooter()
         }
         .onChange(of: [merchant, total, adjustments.tax, adjustments.tip, adjustments.discount,
-                       Self.formatter.string(from: date)] + items.flatMap { [$0.id, $0.name, $0.amount] }) { _, _ in
+                       Self.formatter.string(from: date), String(keepText)] + items.flatMap { [$0.id, $0.name, $0.amount] }) { _, _ in
+            requestID = UUID().uuidString
             message = nil
         }
+        .onDisappear { saveTask?.cancel() }
     }
 
     private func amountField(_ name: String, _ binding: Binding<String>, id: String? = nil) -> some View {
@@ -296,10 +310,39 @@ private struct ReceiptReview: View {
     private func input() throws -> ReceiptPurchaseInput {
         let amounts = try adjustments.amounts()
         return try ReceiptPurchaseInput(
-            merchant: merchant, date: Self.formatter.string(from: date),
-            amountMinor: ReceiptMoney.parseMinor(total), receiptText: sourceText,
+            requestID: requestID, merchant: merchant, date: Self.formatter.string(from: date),
+            amountMinor: ReceiptMoney.parseMinor(total), receiptText: keepText ? sourceText : "",
             items: items.map { try ReceiptPurchaseItem(id: $0.id, name: $0.name, amountMinor: ReceiptMoney.parseMinor($0.amount)) },
             taxMinor: amounts.tax, tipMinor: amounts.tip, discountMinor: amounts.discount)
+    }
+
+    private func save() {
+        guard !saving else { return }
+        field = nil
+        do {
+            let receipt = try input()
+            guard let onImported else {
+                bill = try PurchaseBill(receipt: receipt)
+                return
+            }
+            let account = store.session?.account.id
+            let epoch = store.dataEpoch
+            saving = true
+            message = nil
+            saveTask = Task { @MainActor in
+                defer { saving = false }
+                do {
+                    let purchase = try await store.importReceipt(receipt)
+                    guard !Task.isCancelled, store.session?.account.id == account, store.dataEpoch == epoch else { return }
+                    onImported(purchase)
+                    onFinished()
+                } catch {
+                    guard !Task.isCancelled, !(error is CancellationError),
+                          store.session?.account.id == account, store.dataEpoch == epoch else { return }
+                    message = PurchaseFlowError.message(for: error)
+                }
+            }
+        } catch { message = PurchaseFlowError.message(for: error) }
     }
 }
 

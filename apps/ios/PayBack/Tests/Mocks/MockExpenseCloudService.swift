@@ -35,12 +35,19 @@ actor MockExpenseCloudServiceForAppStore: ExpenseCloudService {
 
     private var canonicalSaveResult: SavedExpenseResult?
     private var savedExpectedActorIds: [String] = []
+    private(set) var savedPurchaseSources: [[PurchaseSourceReference]] = []
     func configureCanonicalSaveResult(_ result: SavedExpenseResult) { canonicalSaveResult = result }
     func expectedSaveActors() -> [String] { savedExpectedActorIds }
     func saveExpense(_ expense: Expense, participants: [ExpenseParticipant], expectedAccountId: String) async throws -> SavedExpenseResult {
         savedExpectedActorIds.append(expectedAccountId)
         try await upsertExpense(expense, participants: participants)
         return canonicalSaveResult ?? SavedExpenseResult(expense: expense, group: nil)
+    }
+
+    func saveExpense(_ expense: Expense, participants: [ExpenseParticipant], expectedAccountId: String,
+                     purchaseSources: [PurchaseSourceReference]) async throws -> SavedExpenseResult {
+        savedPurchaseSources.append(purchaseSources)
+        return try await saveExpense(expense, participants: participants, expectedAccountId: expectedAccountId)
     }
 
     func upsertExpense(_ expense: Expense, participants: [ExpenseParticipant]) async throws {

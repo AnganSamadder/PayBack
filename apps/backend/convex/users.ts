@@ -1,4 +1,5 @@
 import { isAccountDeletionFenced } from "./helpers";
+import { acceptanceExpired } from "./authEnvironment";
 import { scheduleChangedFriendHistory } from "./cleanup";
 import {
   internalAction,
@@ -648,6 +649,7 @@ export const store = mutation({
     clientCapability: v.optional(v.literal("resumable_orphan_cleanup_v1"))
   },
   handler: async (ctx, args) => {
+    if (acceptanceExpired()) throw new Error("The purchase acceptance deployment has expired");
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) {
       throw new Error("Called storeUser without authentication present");
@@ -1269,7 +1271,7 @@ export const advanceCleanupEmailMaterialization = internalAction({
 export const isAuthenticated = query({
   args: {},
   handler: async (ctx) => {
-    return (await ctx.auth.getUserIdentity()) !== null;
+    return !acceptanceExpired() && (await ctx.auth.getUserIdentity()) !== null;
   }
 });
 

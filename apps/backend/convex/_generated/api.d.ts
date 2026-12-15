@@ -46,6 +46,12 @@ import type * as migrations_groupVisibility from "../migrations/groupVisibility.
 import type * as migrations_userExpenseRefs from "../migrations/userExpenseRefs.js";
 import type * as moneyValidation from "../moneyValidation.js";
 import type * as orphanCleanup from "../orphanCleanup.js";
+import type * as purchaseBankConfig from "../purchaseBankConfig.js";
+import type * as purchaseConnectionStore from "../purchaseConnectionStore.js";
+import type * as purchaseConnections from "../purchaseConnections.js";
+import type * as purchaseDuplicates from "../purchaseDuplicates.js";
+import type * as purchaseProvider from "../purchaseProvider.js";
+import type * as purchases from "../purchases.js";
 import type * as rateLimit from "../rateLimit.js";
 import type * as restoreContracts from "../restoreContracts.js";
 import type * as restoredHistory from "../restoredHistory.js";
@@ -96,6 +102,12 @@ declare const fullApi: ApiFromModules<{
   "migrations/userExpenseRefs": typeof migrations_userExpenseRefs;
   moneyValidation: typeof moneyValidation;
   orphanCleanup: typeof orphanCleanup;
+  purchaseBankConfig: typeof purchaseBankConfig;
+  purchaseConnectionStore: typeof purchaseConnectionStore;
+  purchaseConnections: typeof purchaseConnections;
+  purchaseDuplicates: typeof purchaseDuplicates;
+  purchaseProvider: typeof purchaseProvider;
+  purchases: typeof purchases;
   rateLimit: typeof rateLimit;
   restoreContracts: typeof restoreContracts;
   restoredHistory: typeof restoredHistory;

@@ -387,7 +387,7 @@ struct AddExpenseView: View {
         if let purchaseDraft {
             guard store.purchaseAudienceIsCurrent(group) else { return "The people changed. Go back and choose them again." }
             guard !store.isClearingAllData else { return "Wait for your account to finish updating." }
-            guard totalAmount == purchaseDraft.amount else { return "Check the receipt total again." }
+            guard totalAmount == purchaseDraft.amount else { return "Check the original total again." }
             guard payerId == purchaseDraft.payerID else { return "Review who paid again." }
         }
         let splits = computedSplits()
@@ -468,7 +468,8 @@ struct AddExpenseView: View {
         do {
             try await store.addExpenseAndSync(
                 expense,
-                directExpenseLedger: expenseContextKind == .direct ? group : nil
+                directExpenseLedger: expenseContextKind == .direct ? group : nil,
+                purchaseSources: purchaseDraft?.sources ?? []
             )
             guard store.session?.account.id == savingAccountID, store.dataEpoch == savingEpoch,
                   !Task.isCancelled else { return }
@@ -1397,6 +1398,18 @@ enum AddExpenseFlowLogic {
 
     static func saveFailureMessage(for error: Error) -> String {
         let normalizedMessage = error.localizedDescription.lowercased()
+        if normalizedMessage.contains("review possible duplicates") {
+            return "Go back to Purchases and check the matching charge before saving."
+        }
+        if normalizedMessage.contains("purchase already converted") {
+            return "This purchase already has an expense. Open Saved purchases in Purchases to find it."
+        }
+        if normalizedMessage.contains("reconnect this purchase account") {
+            return "Open Bank accounts in Purchases and reconnect before trying again."
+        }
+        if ["purchase changed", "purchase not found", "purchase was dismissed"].contains(where: normalizedMessage.contains) {
+            return "This purchase changed. Return to Purchases, refresh and review the latest amount."
+        }
         if normalizedMessage.contains("is not a confirmed friend") {
             return "One or more participants are no longer confirmed friends. Reconnect them and try again."
         }

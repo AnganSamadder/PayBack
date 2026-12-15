@@ -407,7 +407,8 @@ extension NWInterface.InterfaceType {
 struct PayBackApp: App {
     private static var usesExpenseFixture: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        ExpenseAssistantFixture.isEnabled
+        ExpenseAssistantFixture.isEnabled || PurchaseJourneyFixture.isPlaidSandbox
+            || ProcessInfo.processInfo.arguments.contains("--purchase-journey-fixture")
         #else
         false
         #endif
@@ -470,7 +471,11 @@ struct PayBackApp: App {
                 RootViewWithStore().environment(clerk).tint(AppTheme.brand)
             } else {
                 #if DEBUG && targetEnvironment(simulator)
-                ExpenseAssistantFixture().tint(AppTheme.brand)
+                if ExpenseAssistantFixture.isEnabled {
+                    ExpenseAssistantFixture().tint(AppTheme.brand)
+                } else {
+                    PurchaseJourneyFixture().tint(AppTheme.brand)
+                }
                 #endif
             }
         }

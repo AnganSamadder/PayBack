@@ -1,15 +1,5 @@
 import Foundation
 
-enum PurchaseFlowError: LocalizedError {
-    case actionable(String)
-    var errorDescription: String? { if case .actionable(let text) = self { return text }; return nil }
-
-    static func message(for error: Error) -> String {
-        if let error = error as? PurchaseFlowError { return error.localizedDescription }
-        return "This request could not finish. Refresh and try again, or contact support if it keeps happening."
-    }
-}
-
 enum PurchaseEntryMode: String, Identifiable, CaseIterable {
     case describe = "Describe"
     case items = "Items"

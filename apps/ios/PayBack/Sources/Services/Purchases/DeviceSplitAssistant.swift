@@ -8,7 +8,8 @@ enum DeviceSplitAssistant {
         #if DEBUG && targetEnvironment(simulator)
         // Exercise the fallback in the sample app without changing Apple Intelligence settings.
         let arguments = ProcessInfo.processInfo.arguments
-        if ExpenseAssistantFixture.isEnabled, arguments.contains("--split-rules-only") {
+        if arguments.contains("--split-rules-only"),
+           ExpenseAssistantFixture.isEnabled || arguments.contains("--purchase-journey-fixture") {
             return false
         }
         #endif

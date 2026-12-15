@@ -15,6 +15,8 @@ final class Dependencies: Sendable {
     let emailAuthService: any EmailAuthService
 
     /// Service for managing expenses
+    let purchaseService: any PurchaseCloudService
+
     let expenseService: any ExpenseCloudService
 
     /// Service for managing groups
@@ -29,6 +31,7 @@ final class Dependencies: Sendable {
     init(
         accountService: (any AccountService)? = nil,
         emailAuthService: (any EmailAuthService)? = nil,
+        purchaseService: (any PurchaseCloudService)? = nil,
         expenseService: (any ExpenseCloudService)? = nil,
         groupService: (any GroupCloudService)? = nil,
         linkRequestService: LinkRequestService? = nil,
@@ -36,6 +39,7 @@ final class Dependencies: Sendable {
     ) {
         self.accountService = accountService ?? MockAccountService()
         self.emailAuthService = emailAuthService ?? EmailAuthServiceProvider.makeService()
+        self.purchaseService = purchaseService ?? UnavailablePurchaseCloudService()
         self.expenseService = expenseService ?? NoopExpenseCloudService()
         self.groupService = groupService ?? NoopGroupCloudService()
         self.linkRequestService = linkRequestService ?? MockLinkRequestService()
@@ -53,6 +57,7 @@ final class Dependencies: Sendable {
     static func mock(
         accountService: (any AccountService)? = nil,
         emailAuthService: (any EmailAuthService)? = nil,
+        purchaseService: (any PurchaseCloudService)? = nil,
         expenseService: (any ExpenseCloudService)? = nil,
         groupService: (any GroupCloudService)? = nil,
         linkRequestService: LinkRequestService? = nil,
@@ -61,6 +66,7 @@ final class Dependencies: Sendable {
         Dependencies(
             accountService: accountService ?? MockAccountService(),
             emailAuthService: emailAuthService ?? MockEmailAuthService(),
+            purchaseService: purchaseService ?? UnavailablePurchaseCloudService(),
             expenseService: expenseService ?? NoopExpenseCloudService(),
             groupService: groupService ?? NoopGroupCloudService(),
             linkRequestService: linkRequestService ?? MockLinkRequestService(),
@@ -71,6 +77,9 @@ final class Dependencies: Sendable {
     /// Resets the shared instance to default production dependencies.
     /// Useful for cleaning up after tests.
     static func reset() {
+        // A first write also initializes Swift's lazy static storage. Do that before
+        // taking stateLock because default service construction reads the same lock.
+        _ = current
         stateLock.lock()
         current = Dependencies()
         stateLock.unlock()
@@ -97,6 +106,8 @@ final class Dependencies: Sendable {
     let emailAuthService: any EmailAuthService
 
     /// Service for managing expenses
+    let purchaseService: any PurchaseCloudService
+
     let expenseService: any ExpenseCloudService
 
     /// Service for managing groups
@@ -113,6 +124,7 @@ final class Dependencies: Sendable {
     init(
         accountService: (any AccountService)? = nil,
         emailAuthService: (any EmailAuthService)? = nil,
+        purchaseService: (any PurchaseCloudService)? = nil,
         expenseService: (any ExpenseCloudService)? = nil,
         groupService: (any GroupCloudService)? = nil,
         linkRequestService: LinkRequestService? = nil,
@@ -120,6 +132,7 @@ final class Dependencies: Sendable {
     ) {
         self.accountService = accountService ?? Dependencies.makeDefaultAccountService()
         self.emailAuthService = emailAuthService ?? EmailAuthServiceProvider.makeService()
+        self.purchaseService = purchaseService ?? Dependencies.makeDefaultPurchaseService()
         self.expenseService = expenseService ?? Dependencies.makeDefaultExpenseService()
         self.groupService = groupService ?? Dependencies.makeDefaultGroupService()
         self.linkRequestService = linkRequestService ?? Dependencies.makeDefaultLinkRequestService()
@@ -177,6 +190,11 @@ final class Dependencies: Sendable {
     }
 
     /// Creates the default expense service based on configuration
+    private static func makeDefaultPurchaseService() -> any PurchaseCloudService {
+        if let client = getConvexClient() { return ConvexPurchaseService(client: client) }
+        return UnavailablePurchaseCloudService()
+    }
+
     private static func makeDefaultExpenseService() -> any ExpenseCloudService {
         if let client = getConvexClient() {
             return ConvexExpenseService(client: client)
@@ -218,6 +236,7 @@ final class Dependencies: Sendable {
     static func mock(
         accountService: (any AccountService)? = nil,
         emailAuthService: (any EmailAuthService)? = nil,
+        purchaseService: (any PurchaseCloudService)? = nil,
         expenseService: (any ExpenseCloudService)? = nil,
         groupService: (any GroupCloudService)? = nil,
         linkRequestService: LinkRequestService? = nil,
@@ -226,6 +245,7 @@ final class Dependencies: Sendable {
         return Dependencies(
             accountService: accountService ?? MockAccountService(),
             emailAuthService: emailAuthService ?? MockEmailAuthService(),
+            purchaseService: purchaseService ?? UnavailablePurchaseCloudService(),
             expenseService: expenseService ?? NoopExpenseCloudService(),
             groupService: groupService ?? NoopGroupCloudService(),
             linkRequestService: linkRequestService ?? MockLinkRequestService(),

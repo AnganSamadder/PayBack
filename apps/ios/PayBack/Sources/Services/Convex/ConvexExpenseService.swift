@@ -3,6 +3,8 @@ import Foundation
 #if !PAYBACK_CI_NO_CONVEX
 @preconcurrency import ConvexMobile
 
+extension PurchaseSourceReference: ConvexEncodable {}
+
 final class ConvexExpenseService: ExpenseCloudService, Sendable {
     private let liveSDKClient: ConvexClient?
     private let transport: any ConvexServiceTransport
@@ -136,7 +138,13 @@ final class ConvexExpenseService: ExpenseCloudService, Sendable {
         try await performSave(expense, participants: participants, expectedAccountId: expectedAccountId)
     }
 
-    private func performSave(_ expense: Expense, participants: [ExpenseParticipant], expectedAccountId: String) async throws -> SavedExpenseResult {
+    func saveExpense(_ expense: Expense, participants: [ExpenseParticipant], expectedAccountId: String,
+                     purchaseSources: [PurchaseSourceReference]) async throws -> SavedExpenseResult {
+        try await performSave(expense, participants: participants, expectedAccountId: expectedAccountId, purchaseSources: purchaseSources)
+    }
+
+    private func performSave(_ expense: Expense, participants: [ExpenseParticipant], expectedAccountId: String,
+                             purchaseSources: [PurchaseSourceReference] = []) async throws -> SavedExpenseResult {
         let splitArgs: [ConvexEncodable?] = expense.splits.map {
             SplitArg(
                 id: $0.id.uuidString,
@@ -190,6 +198,12 @@ final class ConvexExpenseService: ExpenseCloudService, Sendable {
 
         guard !expectedAccountId.isEmpty else { throw ConvexServiceTransportError.expectedActorRequired }
         args["expected_account_id"] = expectedAccountId
+        if purchaseSources.count == 1, let source = purchaseSources.first {
+            args["purchase_id"] = source.id
+            args["purchase_revision"] = source.revision
+        } else if !purchaseSources.isEmpty {
+            args["purchase_sources"] = purchaseSources.map { $0 as ConvexEncodable? }
+        }
         let saved: ConvexSavedExpenseDTO = try await mutate("expenses:createV2", arguments: args, yielding: ConvexSavedExpenseDTO.self)
         let canonicalExpense = try saved.expense.validatedExpense()
         let canonicalGroup = try saved.group?.validatedSpendingGroup()

@@ -9,7 +9,7 @@ struct PurchaseSplitComposer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
     let bill: PurchaseBill
-    let onFinished: () -> Void
+    var onFinished: (() -> Void)? = nil
     @State private var selectedPayer: UUID?
     @State private var saveIdentity: ExpenseSaveIdentity?
     @State private var group: SpendingGroup?
@@ -28,6 +28,16 @@ struct PurchaseSplitComposer: View {
     @State private var busy = false
     @State private var operation: Task<Void, Never>?
     @State private var generation = UUID()
+    @State private var checking = true
+    @State private var checkFailed = false
+    @State private var duplicate: Match?
+    @State private var confirmDismiss = false
+    @State private var dismissOther = false
+
+    private struct Match {
+        let source: ImportedPurchase
+        let candidate: PurchaseDuplicateCandidate
+    }
 
     private var people: [PurchaseSplitRequest.Person] {
         group?.members.map { member in
@@ -36,9 +46,14 @@ struct PurchaseSplitComposer: View {
         } ?? []
     }
     private var payerID: UUID? { selectedPayer ?? people.first(where: \.isMe)?.id }
-    private var ready: Bool { !store.isClearingAllData }
+    private var ready: Bool { !checking && !checkFailed && duplicate == nil && !store.isClearingAllData }
     private var hasInstruction: Bool { !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var allAssigned: Bool { bill.items.allSatisfy { assignments[$0.id]?.isEmpty == false } }
+
+    private func methodName(_ option: PurchaseEntryMode) -> String {
+        option == .items && bill.isCombined ? "Charges" : option.rawValue
+    }
+
 
     var body: some View {
         NavigationStack {
@@ -49,11 +64,11 @@ struct PurchaseSplitComposer: View {
                 if ready, group != nil, savedExpenseID == nil { footer }
             }
             .background(PurchaseStyle.background)
-            .purchaseTitle(savedExpenseID == nil ? "Split receipt" : "Expense saved")
+            .purchaseTitle(savedExpenseID == nil ? (bill.isImported ? "Split purchase" : "Split receipt") : "Expense saved")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(savedExpenseID == nil ? "Back" : "Done") {
-                        if savedExpenseID != nil { onFinished() } else { close() }
+                        if savedExpenseID != nil, let onFinished { onFinished() } else { close() }
                     }
                 }
                 if focus != nil {
@@ -73,6 +88,7 @@ struct PurchaseSplitComposer: View {
         }
         .tint(PurchaseStyle.ink)
         .interactiveDismissDisabled(savedExpenseID != nil)
+        .task { await check() }
         .fullScreenCover(item: $review) { draft in
             if let group {
                 AddExpenseView(group: group, purchaseDraft: draft, saveIdentity: saveIdentity, onRefine: { destination, title in
@@ -80,14 +96,25 @@ struct PurchaseSplitComposer: View {
                     else { sharedTitle = title }
                 }, onClose: { review = nil }, onSaved: { id in
                     savedExpenseID = id
+                    if bill.isImported { Task { await store.loadPurchaseInbox() } }
                 })
             }
+        }
+        .confirmationDialog(dismissOther ? "Keep your selection?" : "Dismiss your selection?",
+                            isPresented: $confirmDismiss, titleVisibility: .visible) {
+            Button(dismissOther ? "Dismiss matching copy" : "Dismiss selected copy", role: .destructive) {
+                resolve(dismissOther ? .keepSelected : .duplicate)
+            }
+        } message: {
+            Text(dismissOther ? "Only the matching copy will leave your inbox." :
+                "The matching purchase and any saved expense will stay unchanged.")
         }
         .onChange(of: mode) { _, _ in focus = nil; message = nil }
         .onChange(of: instruction) { _, _ in message = nil }
         .onChange(of: assignments) { _, _ in message = nil }
         .onChange(of: exact) { _, _ in message = nil }
         .onChange(of: shareRemaining) { _, _ in message = nil }
+        .onChange(of: store.purchaseDataGeneration) { _, _ in if bill.isImported { close() } }
         .onChange(of: store.dataEpoch) { _, _ in close() }
         .onChange(of: store.session?.account.id) { _, _ in close() }
         .onDisappear { if review == nil { operation?.cancel() } }
@@ -100,7 +127,14 @@ struct PurchaseSplitComposer: View {
                     saved(id)
                 } else {
                     PurchaseHero(bill: bill)
-                    if let group {
+                    if checking {
+                        ProgressView("Checking purchases…").frame(maxWidth: .infinity)
+                    } else if let duplicate {
+                        duplicateCard(duplicate)
+                    } else if checkFailed {
+                        PurchaseNotice(message: message ?? "Couldn’t check for matching purchases.")
+                        Button("Check again") { operation = Task { await check() } }
+                    } else if let group {
                         editor(group)
                     } else {
                         if !bill.items.isEmpty { lineDetails }
@@ -121,14 +155,14 @@ struct PurchaseSplitComposer: View {
     }
 
     private var lineDetails: some View {
-        DisclosureGroup("Receipt • \(bill.items.count) items") {
+        DisclosureGroup(bill.isCombined ? "Included purchases" : "Receipt • \(bill.items.count) items") {
             PurchaseLines(bill: bill).padding(.top, 12)
         }.font(.subheadline.weight(.medium)).purchaseCard()
     }
 
     @ViewBuilder private func editor(_ group: SpendingGroup) -> some View {
         let largeText = textSize.isAccessibilitySize
-        if let payerID {
+        if !bill.isImported, let payerID {
             SplitPayerMenu(people: people, payerID: payerID) { id in
                 guard payerID != id else { return }
                 selectedPayer = id
@@ -157,13 +191,13 @@ struct PurchaseSplitComposer: View {
                 methodPicker
             } label: {
                 HStack {
-                    Text(mode.rawValue).font(.body.weight(.medium))
+                    Text(methodName(mode)).font(.body.weight(.medium))
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down")
                 }.purchaseCard()
             }
             .accessibilityLabel("Split method")
-            .accessibilityValue(mode.rawValue)
+            .accessibilityValue(methodName(mode))
         } else {
             methodPicker.pickerStyle(.segmented)
         }
@@ -180,7 +214,7 @@ struct PurchaseSplitComposer: View {
     private var methodPicker: some View {
         Picker("Split method", selection: $mode) {
             ForEach(PurchaseEntryMode.allCases.filter { $0 != .items || !bill.items.isEmpty }) { option in
-                Text(option.rawValue).tag(option)
+                Text(methodName(option)).tag(option)
             }
         }
     }
@@ -241,7 +275,7 @@ struct PurchaseSplitComposer: View {
             }
             if mode == .describe && (busy || (message != nil && focus == nil)) {
                 Button(bill.items.isEmpty ? "Enter amounts instead" :
-                       "Assign items instead") {
+                       bill.isCombined ? "Assign charges instead" : "Assign items instead") {
                     generation = UUID()
                     operation?.cancel()
                     busy = false
@@ -341,7 +375,7 @@ struct PurchaseSplitComposer: View {
             return
         }
         let request = PurchaseSplitRequest(instruction: instruction, totalMinor: bill.totalMinor, people: people,
-                                           items: bill.items, previous: prior?.interpretation, expensePayerID: payerID)
+                                           items: bill.items, previous: prior?.interpretation, expensePayerID: bill.isImported ? nil : payerID)
         let token = generation
         let epoch = store.dataEpoch
         let account = store.session?.account.id
@@ -378,10 +412,93 @@ struct PurchaseSplitComposer: View {
             Text(store.navigationExpense(id: id)?.description ?? bill.title)
                 .font(.title2.bold()).multilineTextAlignment(.center)
             Text(PurchaseStyle.money(bill.totalMinor)).font(.title.bold()).monospacedDigit()
-            Text("Activity shows the shares you saved. The receipt and item breakdown weren’t saved.")
+            Text(bill.isImported ? "Saved to Activity. You can find the original in Saved purchases."
+                                 : "Activity shows the shares you saved. The receipt and item breakdown weren’t saved.")
                 .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
             NavigationLink(value: id) { Label("View expense", systemImage: "arrow.right.circle.fill").font(.headline) }
                 .frame(minHeight: 44)
         }.padding(.vertical, 44).purchaseCard()
+    }
+
+    private func duplicateCard(_ match: Match) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Possible duplicate", systemImage: "doc.on.doc").font(.headline)
+            PurchaseAmountRow(title: match.source.title, cents: Int64(match.source.amount_minor))
+                .font(.headline)
+            Text(match.source.purchaseDate, format: .dateTime.month(.abbreviated).day().year())
+                .font(.subheadline).foregroundStyle(.secondary)
+            let other = match.candidate
+            let converted = other.review_status == "converted"
+            let inactive = other.source == "inactive_bank"
+            Divider()
+            Text("\(other.sourceName) • \(other.merchant)")
+                .font(.subheadline.weight(.medium))
+            Text(converted ? "This matching purchase was already used in an expense." :
+                other.same_transaction == true ? "The bank identifies these as the same transaction." :
+                "The date, merchant and total match. Are these two separate purchases?")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if !converted, other.source != nil {
+                Button("Keep my selection, dismiss the match") {
+                    dismissOther = true
+                    confirmDismiss = true
+                }
+            }
+            if other.same_transaction != true {
+                Button("These are separate purchases") { resolve(.distinct) }
+            }
+            if !inactive || converted {
+                Button("Dismiss my selection", role: .destructive) {
+                    dismissOther = false
+                    confirmDismiss = true
+                }
+            }
+            if let message { PurchaseNotice(message: message) }
+        }.purchaseCard()
+    }
+
+    private func check() async {
+        let token = generation
+        checking = true
+        checkFailed = false
+        message = nil
+        duplicate = nil
+        defer { if token == generation { checking = false } }
+        do {
+            for source in bill.sources {
+                let matches = try await store.purchaseDuplicateCandidates(for: source)
+                guard token == generation, !Task.isCancelled else { return }
+                if let match = matches.candidates.first {
+                    duplicate = Match(source: source, candidate: match)
+                    return
+                }
+                if matches.has_more { throw PurchaseFlowError.actionable("There are too many possible duplicates. Check your purchases before splitting.") }
+            }
+        } catch {
+            guard token == generation, !(error is CancellationError), !Task.isCancelled else { return }
+            checkFailed = true
+            message = PurchaseFlowError.message(for: error)
+        }
+    }
+
+    private func resolve(_ decision: PurchaseDuplicateResolution) {
+        guard !busy, let duplicate else { return }
+        let token = generation
+        busy = true
+        operation = Task { @MainActor in
+            defer { if generation == token { busy = false } }
+            do {
+                _ = try await store.resolvePurchaseDuplicate(duplicate.source, candidate: duplicate.candidate, resolution: decision)
+                guard token == generation, !Task.isCancelled else { return }
+                if decision == .duplicate ||
+                    (decision == .keepSelected && bill.sources.contains(where: { $0.id == duplicate.candidate.id })) {
+                    dismiss()
+                } else {
+                    await check()
+                }
+            } catch {
+                guard token == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+                message = PurchaseFlowError.message(for: error)
+            }
+        }
     }
 }

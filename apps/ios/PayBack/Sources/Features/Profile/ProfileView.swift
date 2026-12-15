@@ -8,6 +8,7 @@ struct ProfileView: View {
     @State private var showLogoutConfirmation = false
     @State private var showSettings = false
     @State private var showImportExport = false
+    @State private var showPurchaseInbox = false
     @State private var profileColor: Color = .blue
 
     // Image Upload State
@@ -102,6 +103,11 @@ struct ProfileView: View {
             SettingsView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $showPurchaseInbox) {
+            PurchaseInboxView().environmentObject(store)
+        }
+        .onChange(of: store.dataEpoch) { _, _ in showPurchaseInbox = false }
+        .onChange(of: store.session?.account.id) { _, _ in showPurchaseInbox = false }
         .sheet(isPresented: $showImportExport) {
             ImportExportView()
                 .environmentObject(store)
@@ -304,36 +310,16 @@ struct ProfileView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(spacing: 12) {
-                // Import/Export button
-                Button(action: {
-                    showImportExport = true
-                }) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "arrow.up.arrow.down.square")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(AppTheme.brand)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(AppTheme.brand.opacity(0.1))
-                            )
+                Button { showPurchaseInbox = true } label: {
+                    dataManagementLabel(icon: "creditcard", title: "Purchase inbox",
+                                        subtitle: "Split receipts and bank purchases")
+                }
+                .buttonStyle(.plain)
+                Divider().padding(.horizontal, 8)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Import & Export Data")
-                                .font(.system(.body, design: .rounded, weight: .medium))
-                                .foregroundStyle(.primary)
-
-                            Text("Backup or transfer your expenses")
-                                .font(.system(.caption, design: .rounded))
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
+                Button { showImportExport = true } label: {
+                    dataManagementLabel(icon: "arrow.up.arrow.down.square", title: "Import & Export Data",
+                                        subtitle: "Backup or transfer your expenses")
                 }
                 .buttonStyle(.plain)
 
@@ -388,6 +374,35 @@ struct ProfileView: View {
             }
         } message: {
             Text("This will delete all your expenses, remove you from groups, and clear your friends list. Other users in shared groups will keep their data. This cannot be undone.")
+        }
+    }
+
+    private func dataManagementLabel(icon: String, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(AppTheme.brand)
+                .frame(width: 32, height: 32)
+                .background(
+                    Circle()
+                        .fill(AppTheme.brand.opacity(0.1))
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(.body, design: .rounded, weight: .medium))
+                    .foregroundStyle(.primary)
+
+                Text(subtitle)
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.tertiary)
         }
     }
 

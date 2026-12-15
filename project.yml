@@ -254,6 +254,9 @@ targets:
       - path: apps/ios/PayBack/Assets.xcassets
         type: resource
 
+      - path: config/PurchaseAcceptanceTarget.json
+        buildPhase: resources
+
     # Dependencies
     dependencies:
       - package: Convex
