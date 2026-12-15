@@ -296,7 +296,6 @@ private struct FriendsList: View {
                 friendToDelete = nil
             }
         } message: { friend in
-            let balance = calculateBalanceForSorting(for: friend)
             let isLinked = store.friendHasLinkedAccount(friend)
             var message = ""
 
@@ -306,10 +305,9 @@ private struct FriendsList: View {
                 message = "Delete \(friendDisplayName(friend))? This will remove them from all your groups and expenses."
             }
 
-            if abs(balance) > 0.01 {
-                let currencyCode = Locale.current.currency?.identifier ?? "USD"
-                let formattedAmount = abs(balance).formatted(.currency(code: currencyCode))
-                message += "\n\n⚠️ You have unsettled expenses totaling \(formattedAmount). Deleting will remove these."
+            let recorded = store.balanceByCurrency(forFriend: friend)
+            if recorded.values.contains(where: { abs($0) > 0.01 }) {
+                message += "\n\nUnsettled balance: \(ExpenseMoneyText.overview(recorded))."
             }
 
             return Text(message)
@@ -381,29 +379,21 @@ private struct BalanceView: View {
     let friend: GroupMember
 
     var body: some View {
-        let balance = store.netBalance(forFriend: friend)
-        let formattedBalance = formatBalance(balance)
+        let balances = store.balanceByCurrency(forFriend: friend)
+        let balance = balances.count == 1 ? (balances.values.first ?? 0) : 0
+        let formattedBalance = ExpenseMoneyText.overview(store.balanceByCurrency(forFriend: friend))
 
         Text(formattedBalance)
             .font(.system(.headline, design: .rounded, weight: .semibold))
             .foregroundStyle(balanceColor(for: balance))
-    }
-
-    private func formatBalance(_ balance: Double) -> String {
-        if abs(balance) < 0.01 {
-            return "$0"
-        }
-
-        let currencyCode = Locale.current.currency?.identifier ?? "USD"
-        let formatted = abs(balance).formatted(.currency(code: currencyCode))
-
-        return balance >= 0 ? formatted : "-\(formatted)"
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 
     private func balanceColor(for balance: Double) -> Color {
-        if balance > 0.01 {
+        if balance > 0 {
             return .green // Friend owes current user
-        } else if balance < -0.01 {
+        } else if balance < 0 {
             return .red // Current user owes friend
         } else {
             return .secondary // Settled up

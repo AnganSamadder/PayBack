@@ -106,8 +106,8 @@ settings:
   base:
     SWIFT_VERSION: "5.10"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
-    MARKETING_VERSION: 0.1.19
-    CURRENT_PROJECT_VERSION: 134
+    MARKETING_VERSION: 0.1.21
+    CURRENT_PROJECT_VERSION: 148
     DEVELOPMENT_TEAM: "39YTAJZTZ6"
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -308,10 +308,21 @@ targets:
       configs:
         Debug:
           PAYBACK_CONVEX_ENV: development
+          PAYBACK_CLERK_PUBLISHABLE_KEY: "pk_test_YWNjdXJhdGUtZWFnbGUtODAuY2xlcmsuYWNjb3VudHMuZGV2JA=="
+          PAYBACK_CLERK_ISSUER: "https://accurate-eagle-80.clerk.accounts.dev"
+          PAYBACK_AUTH_ASSOCIATED_DOMAIN: "webcredentials:accurate-eagle-80.clerk.accounts.dev"
         Internal:
           PAYBACK_CONVEX_ENV: development
+          PAYBACK_CLERK_PUBLISHABLE_KEY: "pk_test_YWNjdXJhdGUtZWFnbGUtODAuY2xlcmsuYWNjb3VudHMuZGV2JA=="
+          PAYBACK_CLERK_ISSUER: "https://accurate-eagle-80.clerk.accounts.dev"
+          PAYBACK_AUTH_ASSOCIATED_DOMAIN: "webcredentials:accurate-eagle-80.clerk.accounts.dev"
         Release:
           PAYBACK_CONVEX_ENV: production
+          PAYBACK_AUTH_PROFILE: "$(PAYBACK_PRODUCTION_AUTH_PROFILE)"
+          PAYBACK_CLERK_PUBLISHABLE_KEY: "$(PAYBACK_PRODUCTION_CLERK_PUBLISHABLE_KEY)"
+          PAYBACK_CLERK_ISSUER: "$(PAYBACK_PRODUCTION_CLERK_ISSUER)"
+          PAYBACK_AUTH_ASSOCIATED_DOMAIN: "$(PAYBACK_PRODUCTION_AUTH_ASSOCIATED_DOMAIN)"
+          PAYBACK_AUTH_CONTINUITY_VERIFIED: "$(PAYBACK_PRODUCTION_AUTH_CONTINUITY_VERIFIED)"
 
       # configs:
       #   Debug:
@@ -321,8 +332,10 @@ targets:
       #     SWIFT_OPTIMIZATION_LEVEL: -O
       #     SWIFT_COMPILATION_MODE: wholemodule
 
-    # Pre/Post build scripts
-    # preBuildScripts:
+    preBuildScripts:
+      - name: Validate authentication environment
+        script: python3 "$SRCROOT/scripts/validate-auth-config.py"
+        basedOnDependencyAnalysis: false
 
     # Info.plist configuration
     info:
@@ -339,6 +352,8 @@ targets:
             CFBundleURLSchemes:
               - payback
         PAYBACK_CONVEX_ENV: $(PAYBACK_CONVEX_ENV)
+        PAYBACK_CLERK_PUBLISHABLE_KEY: $(PAYBACK_CLERK_PUBLISHABLE_KEY)
+        PAYBACK_CLERK_ISSUER: $(PAYBACK_CLERK_ISSUER)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -364,7 +379,7 @@ targets:
       path: apps/ios/PayBack/PayBack.entitlements
       properties:
         com.apple.developer.associated-domains:
-          - webcredentials:accurate-eagle-80.clerk.accounts.dev
+          - $(PAYBACK_AUTH_ASSOCIATED_DOMAIN)
 
     # Scheme (target-specific)
     # scheme:

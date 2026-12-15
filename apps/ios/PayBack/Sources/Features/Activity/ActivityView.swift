@@ -543,6 +543,8 @@ struct DashboardView: View {
                         .font(.system(size: 48, weight: .bold, design: .rounded))
                         .foregroundStyle(balanceColor)
                         .contentTransition(.numericText(value: calculateOverallNetBalance()))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.45)
 
                     Text(balanceDescription)
                         .font(.system(.caption, design: .rounded))
@@ -660,11 +662,14 @@ struct DashboardView: View {
     // MARK: - Helpers
 
     private var balanceText: String {
+        let balances = store.overallNetBalanceByCurrency()
+        let hasUnsettledExposure = store.hasUnsettledBalanceExposure()
+        if balances.count > 1 && hasUnsettledExposure { return "Multiple currencies" }
         let net = calculateOverallNetBalance()
         return ActivityBalancePresentation.overallText(
             net: net,
-            formattedCurrency: currency(net),
-            hasUnsettledExposure: store.hasUnsettledBalanceExposure()
+            formattedCurrency: ExpenseMoneyText.format(net, currencyCode: balances.keys.first),
+            hasUnsettledExposure: hasUnsettledExposure
         )
     }
 
@@ -676,9 +681,11 @@ struct DashboardView: View {
     }
 
     private var balanceDescription: String {
-        let net = calculateOverallNetBalance()
+        if store.overallNetBalanceByCurrency().count > 1 && store.hasUnsettledBalanceExposure() {
+            return "View expenses for each currency"
+        }
         return ActivityBalancePresentation.overallDescription(
-            net: net,
+            net: calculateOverallNetBalance(),
             hasUnsettledExposure: store.hasUnsettledBalanceExposure()
         )
     }
@@ -694,13 +701,10 @@ struct DashboardView: View {
         }
     }
 
-    private func currency(_ v: Double) -> String {
-        let id = Locale.current.currency?.identifier ?? "USD"
-        return v.formatted(.currency(code: id))
-    }
-
     private func calculateOverallNetBalance() -> Double {
-        store.overallNetBalance()
+        let balances = store.overallNetBalanceByCurrency()
+        guard balances.count == 1 else { return 0 }
+        return balances.values.first ?? 0
     }
 }
 
@@ -745,6 +749,8 @@ struct CompactGroupCard: View {
                 Text(balanceText(net))
                     .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(balanceColor(net))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
         .padding(16)
@@ -755,15 +761,19 @@ struct CompactGroupCard: View {
     }
 
     private func calculateNetBalance() -> Double {
-        store.netBalance(for: group)
+        let balances = store.netBalanceByCurrency(in: group)
+        guard balances.count == 1 else { return 0 }
+        return balances.values.first ?? 0
     }
 
     private func balanceText(_ net: Double) -> String {
-        let id = Locale.current.currency?.identifier ?? "USD"
+        let balances = store.netBalanceByCurrency(in: group)
+        let hasUnsettledExposure = store.hasUnsettledBalanceExposure(in: group.id)
+        if balances.count > 1 && hasUnsettledExposure { return "Multiple currencies" }
         return ActivityBalancePresentation.groupText(
             net: net,
-            formattedAbsoluteCurrency: abs(net).formatted(.currency(code: id)),
-            hasUnsettledExposure: store.hasUnsettledBalanceExposure(in: group.id)
+            formattedAbsoluteCurrency: ExpenseMoneyText.format(abs(net), currencyCode: balances.keys.first),
+            hasUnsettledExposure: hasUnsettledExposure
         )
     }
 
@@ -797,7 +807,9 @@ struct ActivityRow: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 4) {
-                Text(expense.totalAmount, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
+                Text(ExpenseMoneyText.format(expense.totalAmount, currencyCode: expense.currencyCode))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .font(.system(.callout, design: .rounded, weight: .semibold))
                     .foregroundStyle(expense.isSettled ? .secondary : .primary)
 
@@ -862,7 +874,7 @@ struct HistoryView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            Text(e.totalAmount, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
+                            Text(ExpenseMoneyText.format(e.totalAmount, currencyCode: e.currencyCode))
                                 .font(.headline)
                                 .foregroundStyle(e.isSettled ? .secondary : .primary)
                                 .lineLimit(1)
