@@ -87,9 +87,6 @@ struct ActivityView: View {
                     onGroupTap: { group in
                         path.append(.groupDetail(groupId: group.id))
                     },
-                    onFriendTap: { friend in
-                        path.append(.friendDetail(memberId: friend.id))
-                    },
                     onExpenseTap: { expense in
                         path.append(.expenseDetail(expenseId: expense.id))
                     }
@@ -483,16 +480,13 @@ struct DashboardView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.rootTabLayout) private var tabLayout
     let onGroupTap: (SpendingGroup) -> Void
-    let onFriendTap: (GroupMember) -> Void
     let onExpenseTap: (Expense) -> Void
 
     init(
         onGroupTap: @escaping (SpendingGroup) -> Void = { _ in },
-        onFriendTap: @escaping (GroupMember) -> Void = { _ in },
         onExpenseTap: @escaping (Expense) -> Void = { _ in }
     ) {
         self.onGroupTap = onGroupTap
-        self.onFriendTap = onFriendTap
         self.onExpenseTap = onExpenseTap
     }
 
@@ -502,9 +496,11 @@ struct DashboardView: View {
                 // Hero balance card
                 heroSection
 
-                // Groups & Friends Horizontal Scroll
-                if !store.groups.isEmpty {
-                    groupsSection
+                let visibleGroups = store.groups.filter {
+                    !store.isDirectGroup($0) && store.hasNonCurrentUserMembers($0)
+                }
+                if !visibleGroups.isEmpty {
+                    groupsSection(visibleGroups)
                 }
 
                 // Recent Activity Feed
@@ -569,7 +565,7 @@ struct DashboardView: View {
         .padding(.horizontal, 16)
     }
 
-    private var groupsSection: some View {
+    private func groupsSection(_ groups: [SpendingGroup]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Your Groups")
@@ -581,16 +577,8 @@ struct DashboardView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
-                    // Filter for active groups (groups with non-current user members)
-                    ForEach(store.groups.filter { !store.isDirectGroup($0) && store.hasNonCurrentUserMembers($0) }) { group in
-                        Button(action: {
-                            if group.isDirect == true,
-                               let friend = group.members.first(where: { !store.isCurrentUser($0) }) {
-                                onFriendTap(friend)
-                            } else {
-                                onGroupTap(group)
-                            }
-                        }) {
+                    ForEach(groups) { group in
+                        Button { onGroupTap(group) } label: {
                             CompactGroupCard(group: group)
                         }
                         .buttonStyle(.plain)
