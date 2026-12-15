@@ -1,17 +1,37 @@
 import SwiftUI
 import UIKit
 
+struct RootTabLayout: Equatable {
+    static let addDiameter: CGFloat = 64
+    let hasSideControls: Bool
+
+    init(insets: EdgeInsets = EdgeInsets()) {
+        // In portrait a side rail occupies the leading or trailing safe area.
+        hasSideControls = insets.leading > 0 || insets.trailing > 0
+    }
+
+    var tabs: [RootTab] { RootTab.allCases.filter { !hasSideControls || $0 != .fabSpacer } }
+    var addBottomPadding: CGFloat { hasSideControls ? 8 : 50 }
+    var contentBottomPadding: CGFloat { hasSideControls ? Self.addDiameter + 2 * addBottomPadding : 0 }
+    var raisedButtonClearance: CGFloat { hasSideControls ? 0 : 44 }
+}
+
+extension EnvironmentValues {
+    @Entry var rootTabLayout = RootTabLayout()
+}
+
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @Binding var pendingInviteToken: UUID?
 
     @State private var tabNavigationState = TabNavigationState()
+    @State private var tabLayout = RootTabLayout()
     @State private var showAddOverlay: Bool = false
     @State private var showReceipt = false
     @State private var selectedGroupForNewExpense: SpendingGroup?
     @State private var backgroundSnapshot: UIImage?
     @State private var showPickerUI: Bool = false
-    @State private var circleSize: CGFloat = 64
+    @State private var circleSize = RootTabLayout.addDiameter
     @State private var showExpandingCircle: Bool = false
     @State private var showInviteClaim: Bool = false
     @State private var inviteTokenToShow: UUID?
@@ -20,9 +40,7 @@ struct RootView: View {
         let isAddingExpense = showAddOverlay || selectedGroupForNewExpense != nil
         ZStack {
             VStack(spacing: 0) {
-                // Main content with native 5-tab TabView
                 TabView(selection: selectedTabBinding) {
-                    // Tab 0: Friends
                     FriendsTabView(
                         path: $tabNavigationState.friendsPath,
                         selectedRootTab: selectedTabBinding,
@@ -35,7 +53,6 @@ struct RootView: View {
                         }
                         .tag(RootTab.friends.rawValue)
 
-                    // Tab 1: Groups
                     GroupsTabView(
                         path: $tabNavigationState.groupsPath,
                         selectedRootTab: selectedTabBinding,
@@ -48,15 +65,13 @@ struct RootView: View {
                         }
                         .tag(RootTab.groups.rawValue)
 
-                    // Tab 2: Empty spacer for FAB (invisible but takes space)
-                    Color.clear
-                        .tabItem {
-                            // Empty - no icon or text, FAB covers this
-                            Text("")
-                        }
-                        .tag(RootTab.fabSpacer.rawValue)
+                    // Only the bottom tab bar needs a gap for the Add button.
+                    if !tabLayout.hasSideControls {
+                        Color.clear
+                            .tabItem { Text("") }
+                            .tag(RootTab.fabSpacer.rawValue)
+                    }
 
-                    // Tab 3: Activity
                     ActivityView(
                         path: $tabNavigationState.activityPath,
                         selectedSegment: $tabNavigationState.activitySegment,
@@ -69,7 +84,6 @@ struct RootView: View {
                         }
                         .tag(RootTab.activity.rawValue)
 
-                    // Tab 4: Profile
                     ProfileView(
                         path: $tabNavigationState.profilePath,
                         rootResetToken: tabNavigationState.profileRootResetToken
@@ -81,11 +95,13 @@ struct RootView: View {
                         }
                         .tag(RootTab.profile.rawValue)
                 }
+                .environment(\.rootTabLayout, tabLayout)
                 .background(
                     TabBarReselectObserver(onTabTap: handleTabTap)
                         .frame(width: 0, height: 0)
                 )
             }
+            .padding(.bottom, tabLayout.contentBottomPadding)
             .allowsHitTesting(!isAddingExpense)
             .accessibilityHidden(isAddingExpense)
 
@@ -93,14 +109,14 @@ struct RootView: View {
             VStack {
                 Spacer()
                 Color.clear
-                    .frame(width: 64, height: 64)
+                    .frame(width: RootTabLayout.addDiameter, height: RootTabLayout.addDiameter)
                     .anchorPreference(key: FABBoundsKey.self, value: .bounds) { $0 }
                     .overlay {
                         if !isAddingExpense { AddFAB(action: openAdd) }
                     }
             }
             .allowsHitTesting(!isAddingExpense)
-            .padding(.bottom, 50) // Aligns FAB with center of tab bar
+            .padding(.bottom, tabLayout.addBottomPadding)
 
             // Teal background + picker are attached via overlay on the ZStack below
 
@@ -221,7 +237,10 @@ struct RootView: View {
             }
         }
         .statusBarHidden(true)
-        .ignoresSafeArea(.container, edges: showAddOverlay ? [] : .bottom)
+        .ignoresSafeArea(.container, edges: showAddOverlay || tabLayout.hasSideControls ? [] : .bottom)
+        .onGeometryChange(for: RootTabLayout.self) { proxy in
+            RootTabLayout(insets: proxy.safeAreaInsets)
+        } action: { tabLayout = $0 }
         // keep preference available; circle rendered inside ZStack above
         .sheet(isPresented: $showReceipt) { ReceiptIntakeView() }
         .sheet(isPresented: $showInviteClaim) {
@@ -267,7 +286,7 @@ struct RootView: View {
     private func openAdd() {
         backgroundSnapshot = captureWindowSnapshot()
         showPickerUI = false
-        circleSize = 64
+        circleSize = RootTabLayout.addDiameter
         showExpandingCircle = true
         withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { showAddOverlay = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -281,7 +300,7 @@ struct RootView: View {
             showAddOverlay = false
             showExpandingCircle = false
         }
-        circleSize = 64
+        circleSize = RootTabLayout.addDiameter
     }
 
     private func resetAccountScopedPresentation() {
@@ -294,7 +313,7 @@ struct RootView: View {
         backgroundSnapshot = nil
         showInviteClaim = false
         inviteTokenToShow = nil
-        circleSize = 64
+        circleSize = RootTabLayout.addDiameter
     }
 
     private func captureWindowSnapshot() -> UIImage? {
@@ -319,9 +338,9 @@ struct RootView: View {
     }
 
     private func handleTabTap(index: Int, isReselect: Bool) {
-        guard let tappedTab = RootTab(rawValue: index), tappedTab != .fabSpacer else {
-            return
-        }
+        let tabs = tabLayout.tabs
+        guard tabs.indices.contains(index) else { return }
+        let tappedTab = tabs[index]
 
         if isReselect {
             switch tappedTab {
@@ -355,7 +374,7 @@ private struct AddFAB: View {
             ZStack {
                 Circle()
                     .fill(AppTheme.brand)
-                    .frame(width: 64, height: 64)
+                    .frame(width: RootTabLayout.addDiameter, height: RootTabLayout.addDiameter)
                     .shadow(color: AppTheme.brand.opacity(0.35), radius: 8, y: 4)
                 Image(systemName: "plus")
                     .font(.system(size: 28, weight: .bold))

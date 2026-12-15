@@ -11,6 +11,7 @@ enum SettlementErrorPresentation {
 
 struct ExpenseDetailView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.rootTabLayout) private var tabLayout
     @EnvironmentObject var store: AppStore
     let expense: Expense
 
@@ -70,8 +71,7 @@ struct ExpenseDetailView: View {
                 .padding(.vertical, 16)
                 .background(Color.clear)
             }
-            // Keep settlement actions above the raised Add button in the tab bar.
-            .padding(.bottom, 44)
+            .padding(.bottom, tabLayout.raisedButtonClearance)
         }
         .navigationTitle("Expense Details")
         .navigationBarTitleDisplayMode(.inline)

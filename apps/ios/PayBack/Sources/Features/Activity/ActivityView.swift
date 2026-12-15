@@ -481,6 +481,7 @@ struct TabButton: View {
 
 struct DashboardView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.rootTabLayout) private var tabLayout
     let onGroupTap: (SpendingGroup) -> Void
     let onFriendTap: (GroupMember) -> Void
     let onExpenseTap: (Expense) -> Void
@@ -514,7 +515,7 @@ struct DashboardView: View {
                 }
             }
             .padding(.vertical, 16)
-            .padding(.bottom, 80) // Spacing for tab bar
+            .padding(.bottom, tabLayout.hasSideControls ? 0 : 80)
         }
         .background(AppTheme.background)
     }
@@ -522,39 +523,31 @@ struct DashboardView: View {
     // MARK: - Sections
 
     private var heroSection: some View {
-        VStack(spacing: 0) {
-            // Dynamic gradient background based on balance
-            LinearGradient(
-                colors: gradientColors,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .frame(height: 180)
-            .overlay(
-                VStack(spacing: 8) {
-                    Text("Total Balance")
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                        .foregroundStyle(balanceColor.opacity(0.8))
-                        .textCase(.uppercase)
-                        .tracking(1)
+        VStack(spacing: 8) {
+            Text("Total Balance")
+                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .foregroundStyle(balanceColor.opacity(0.8))
+                .textCase(.uppercase)
+                .tracking(1)
 
-                    // Balance amount
-                    Text(balanceText)
-                        .font(.system(size: 48, weight: .bold, design: .rounded))
-                        .foregroundStyle(balanceColor)
-                        .contentTransition(.numericText(value: calculateOverallNetBalance()))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.45)
+            // Balance amount
+            Text(balanceText)
+                .font(.system(size: 48, weight: .bold, design: .rounded))
+                .foregroundStyle(balanceColor)
+                .contentTransition(.numericText(value: calculateOverallNetBalance()))
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
 
-                    Text(balanceDescription)
-                        .font(.system(.caption, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                        .padding(.top, 4)
-                }
-            )
+            Text(balanceDescription)
+                .font(.system(.caption, design: .rounded))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+                .padding(.top, 4)
         }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: tabLayout.hasSideControls ? 120 : 180)
+        .background(LinearGradient(colors: gradientColors, startPoint: .topLeading, endPoint: .bottomTrailing))
         .background(AppTheme.card)
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .overlay(
@@ -641,21 +634,26 @@ struct DashboardView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "list.bullet.clipboard")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary.opacity(0.3))
+        VStack(spacing: tabLayout.hasSideControls ? 8 : 16) {
+            if !tabLayout.hasSideControls {
+                Image(systemName: "list.bullet.clipboard")
+                    .font(.system(size: 48))
+                    .foregroundStyle(.secondary.opacity(0.3))
+            }
 
             Text("No activity yet")
                 .font(.headline)
                 .foregroundStyle(.secondary)
 
-            Text("Create a group or add an expense to see it here.")
+            Text(store.confirmedFriends.isEmpty && !store.groups.contains(where: { $0.isDirect != true })
+                ? "Add a friend or create a group to get started."
+                : "Use the Add button to split your first expense.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
         }
-        .padding(.vertical, 40)
+        .padding(.vertical, tabLayout.hasSideControls ? 8 : 40)
         .frame(maxWidth: .infinity)
     }
 

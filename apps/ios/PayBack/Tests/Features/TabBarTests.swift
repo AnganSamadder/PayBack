@@ -3,9 +3,25 @@ import SwiftUI
 import UIKit
 @testable import PayBack
 
-/// Tests for the 5-tab TabView implementation in RootView
-/// Tab layout: Friends (0), Groups (1), FAB Spacer (2), Activity (3), Profile (4)
+/// Tab identities stay fixed when iOS moves the tab controls to the side.
 final class TabBarTests: XCTestCase {
+
+    func testBottomTabBarSuppliesTheSpaceForAdd() {
+        let layout = RootTabLayout(insets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0))
+        XCTAssertEqual(layout.contentBottomPadding, 0)
+        XCTAssertEqual(layout.addBottomPadding, 50)
+        XCTAssertEqual(layout.raisedButtonClearance, 44)
+        XCTAssertEqual(layout.tabs, [.friends, .groups, .fabSpacer, .activity, .profile])
+    }
+
+    func testSideControlsKeepAddOutsideExpenseRowsAndPreserveReselectOrder() {
+        for (leading, trailing): (CGFloat, CGFloat) in [(0, 84), (84, 0)] {
+            let layout = RootTabLayout(insets: EdgeInsets(top: 0, leading: leading, bottom: 34, trailing: trailing))
+            XCTAssertGreaterThanOrEqual(layout.contentBottomPadding, layout.addBottomPadding + RootTabLayout.addDiameter)
+            XCTAssertEqual(layout.raisedButtonClearance, 0)
+            XCTAssertEqual(layout.tabs, [.friends, .groups, .activity, .profile])
+        }
+    }
 
     func test_rootTab_rawValues_matchLayout() {
         XCTAssertEqual(RootTab.friends.rawValue, 0)
