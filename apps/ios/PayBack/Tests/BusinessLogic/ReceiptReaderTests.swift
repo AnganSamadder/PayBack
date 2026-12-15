@@ -170,6 +170,19 @@ final class ReceiptReaderTests: XCTestCase {
         XCTAssertNil(withoutMerchant.merchant, "Ask for the merchant instead of sharing the customer name")
     }
 
+    func testPhoneNumbersWithinHeadersNeverBecomeTheSharedTitle() throws {
+        let food = "Tea $3.00\nTotal $3.00"
+        for header in ["Mobile: (212) 555-0100", "Text 555‑0100 for pickup",
+                       "Merchant: Corner Cafe +1 (212) 555 0100 ext 4", "Call 212 555 0100 today"] {
+            let reading = try ReceiptReader.read("\(header)\nCorner Cafe\n\(food)")
+            let bill = try PurchaseBill(receipt: ReceiptPurchaseInput(merchant: XCTUnwrap(reading.merchant),
+                date: "2026-12-15", amountMinor: 300, items: reading.items))
+            XCTAssertEqual(bill.title, "Corner Cafe", header)
+            XCTAssertNil(try ReceiptReader.read("\(header)\n\(food)").merchant, header)
+        }
+        XCTAssertEqual(try ReceiptReader.read("7-Eleven #1234\n\(food)").merchant, "7-Eleven #1234")
+    }
+
     func testMultilineAddressesRequireAnExplicitMerchant() throws {
         let lines = "Example Person\n123 Main Street\nCorner Cafe"
         let food = "Tea $3.00\nTotal $3.00"

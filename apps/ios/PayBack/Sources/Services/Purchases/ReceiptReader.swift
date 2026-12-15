@@ -88,11 +88,13 @@ enum ReceiptReader {
         var checkQuantity = false
         var needsLabeledMerchant = false
         let header = #/(?i)^(?:merchant|store|restaurant): *(.+)$/#
+        // Treat seven digits anywhere in a proposed title as a possible phone number,
+        // even when a prefix, parentheses or OCR spacing separate the digits.
         let metadata = #/
             (?i)^(?:your\ order|order|receipt|invoice|date|check|table|server|phone|tel|item|qty|thank|www|https?|
             address|delivery|deliver\ to|billing|bill\ to|shipping|ship\ to|customer|guest|recipient|contact|e-?mail|
             pickup\ for|pick\ up\ for|account|card|visa|amex|mastercard|discover|credit|debit|payment|currency|zip|postal)\b
-            |@|[•*]{2,}|\d{5,}|^\+?[\d() -]{7,}$|^\d+\s+.*\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court)\b
+            |@|[•*]{2,}|\d{5,}|\d(?:\D*\d){6}|^\+?[\d() -]{7,}$|^\d+\s+.*\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court)\b
             /#
         let privateBlock = #/
             (?i)^(?:ship\ to|deliver\ to|bill\ to|pick\ ?up\ for|delivery|billing|shipping|customer|recipient|guest|address|contact)
