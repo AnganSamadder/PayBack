@@ -111,7 +111,6 @@ final class LegacyMoneyScreenTests: XCTestCase {
         XCTAssertEqual(store.expenses, [expense], "Reading the receipt must preserve the saved rows")
     }
 
-    /// Ordinary model fixtures default to USD. Use the pre-currency shape to test upgrades.
     func testDashboardOnlyShowsTheGroupHeadingWithVisibleGroups() async throws {
         let store = makeStore()
         let alex = GroupMember(name: "Alex")
@@ -131,9 +130,11 @@ final class LegacyMoneyScreenTests: XCTestCase {
         let withGroup = try await render(dashboard, in: window, name: "Named group and direct ledger")
         XCTAssertTrue(withGroup.localizedCaseInsensitiveContains("Your Groups"))
         XCTAssertTrue(withGroup.localizedCaseInsensitiveContains("Weekend crew"))
+        XCTAssertFalse(withGroup.localizedCaseInsensitiveContains("Alex"))
         XCTAssertTrue(withGroup.localizedCaseInsensitiveContains("Use the Add button"))
     }
 
+    /// Ordinary model fixtures default to USD. Use the pre-currency shape to test upgrades.
     func testLegacyFriendsAndDashboardKeepCompactBalances() async throws {
         let store = makeStore()
         let friend = GroupMember(name: "Alex")
