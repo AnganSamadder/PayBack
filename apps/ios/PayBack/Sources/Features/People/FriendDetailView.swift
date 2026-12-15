@@ -1082,10 +1082,11 @@ struct GroupExpensesView: View {
                 continue
             }
 
-            // Group member labels do not determine the identities on a historical expense.
+            // A converted group can still contain older direct expenses.
             let expenses = store.expenses(in: group.id)
                 .filter { expense in
-                    FriendExpenseIdentity(store: store, expense: expense, friend: friend).involvesFriend
+                    store.isGroupExpense(expense) &&
+                        FriendExpenseIdentity(store: store, expense: expense, friend: friend).involvesFriend
                 }
 
             if !expenses.isEmpty {
@@ -1139,9 +1140,12 @@ struct FriendExpenseIdentity {
     }
 
     var involvesFriend: Bool {
-        isFriend(expense.paidByMemberId) ||
-            expense.involvedMemberIds.contains(where: isFriend) ||
-            expense.splits.contains { isFriend($0.memberId) }
+        store.expenseInvolves(friend: friend, in: expense)
+    }
+
+    var payerName: String {
+        if isFriend(expense.paidByMemberId) { return friend.name }
+        return store.participantDisplayName(memberId: expense.paidByMemberId, in: expense)
     }
 
     var friendSplitSummary: IdentitySplitSummary {
@@ -1195,7 +1199,7 @@ struct DirectExpenseCard: View {
         if isMe(expense.paidByMemberId) {
             return isRelevantSplitSettled ? "\(friend.name) paid \(currency(primaryAmount))" : "\(friend.name) owes me \(currency(primaryAmount))"
         }
-        return isRelevantSplitSettled ? "You paid \(currencyPositive(primaryAmount))" : "You owe \(friend.name) \(currencyPositive(primaryAmount))"
+        return isRelevantSplitSettled ? "You paid \(currencyPositive(primaryAmount))" : "You owe \(identity.payerName) \(currencyPositive(primaryAmount))"
     }
 
     private var groupedIndividualContextText: String? {

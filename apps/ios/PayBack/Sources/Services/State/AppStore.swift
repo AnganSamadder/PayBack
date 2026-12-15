@@ -2620,7 +2620,6 @@ func completeAuthentication(id: String, email: String, name: String?) {
         func matches(_ id: UUID) -> Bool {
             isFriendMember(id, friendId: friend.id, accountFriendMemberId: friend.accountFriendMemberId, in: expense)
         }
-        guard expense.involvedMemberIds.contains(where: { isMe($0, in: expense) }), expense.involvedMemberIds.contains(where: matches) else { return 0 }
         if isMe(expense.paidByMemberId, in: expense) {
             return ExpenseBalanceMath.sum(expense.splits.filter { matches($0.memberId) && !$0.isSettled }.map(\.amount))
         }
@@ -2639,10 +2638,7 @@ func completeAuthentication(id: String, email: String, name: String?) {
     }
 
     func unknownCurrencyExpenses(forFriend friend: GroupMember) -> [Expense] {
-        expenses.filter { expense in
-            expense.currencyCode == nil && expense.involvedMemberIds.contains(where: { isMe($0, in: expense) }) &&
-            expense.involvedMemberIds.contains { isFriendMember($0, friendId: friend.id, accountFriendMemberId: friend.accountFriendMemberId, in: expense) }
-        }
+        expenses.filter { $0.currencyCode == nil && expenseInvolves(friend: friend, in: $0) }
     }
 
     func netBalance(forFriend friend: GroupMember) -> Double {
@@ -3716,17 +3712,46 @@ func completeAuthentication(id: String, email: String, name: String?) {
             .sorted(by: { $0.date > $1.date })
     }
 
-    private func expenseInvolves(friend: GroupMember, in expense: Expense) -> Bool {
-        guard expense.involvedMemberIds.contains(where: { isMe($0, in: expense) }) else { return false }
-        return expense.involvedMemberIds.contains(where: {
+    func expenseInvolves(friend: GroupMember, in expense: Expense) -> Bool {
+        guard expense.involvesMember(where: { isMe($0, in: expense) }) else { return false }
+        return expense.involvesMember(where: {
             isFriendMember($0, friendId: friend.id, accountFriendMemberId: friend.accountFriendMemberId, in: expense)
         })
+    }
+
+    func hasSettledDebtor(in expense: Expense) -> Bool {
+        expense.splits.contains {
+            $0.isSettled && !areSamePerson($0.memberId, expense.paidByMemberId, in: expense)
+        }
+    }
+
+    func groupSettlementSplits(in expense: Expense) -> [ExpenseSplit] {
+        // Direct purchases can remain attached to a group after conversion.
+        guard isDirectExpense(expense) else { return expense.splits }
+        return expense.splits.filter { !areSamePerson($0.memberId, expense.paidByMemberId, in: expense) }
+    }
+
+    func groupSettlementProgress(in expense: Expense) -> String? {
+        let rows = groupSettlementSplits(in: expense)
+        let paid = rows.filter(\.isSettled).count
+        guard paid > 0, paid < rows.count else { return nil }
+        return "\(paid)/\(rows.count) settled"
+    }
+
+    func isSettledForDisplay(_ expense: Expense) -> Bool {
+        if expense.isSettled { return true }
+        // Older direct expenses can still have an open $0 payer row after repayment.
+        // Keep the saved flags intact and require every actual debt to be settled.
+        guard isDirectExpense(expense), hasSettledDebtor(in: expense) else { return false }
+        return expense.splits.allSatisfy {
+            $0.isSettled || ($0.amount == 0 && areSamePerson($0.memberId, expense.paidByMemberId, in: expense))
+        }
     }
 
     func expensesInvolvingCurrentUser() -> [Expense] {
         return expenses
             .filter { expense in
-                expense.involvedMemberIds.contains { isMe($0, in: expense) }
+                expense.involvesMember { isMe($0, in: expense) }
             }
             .sorted(by: { $0.date > $1.date })
     }
@@ -3734,10 +3759,7 @@ func completeAuthentication(id: String, email: String, name: String?) {
     func unsettledExpensesInvolvingCurrentUser() -> [Expense] {
         return expenses
             .filter { expense in
-                let isInvolved = expense.involvedMemberIds.contains { isMe($0, in: expense) } ||
-                    isMe(expense.paidByMemberId, in: expense) ||
-                    expense.splits.contains { isMe($0.memberId, in: expense) }
-                guard isInvolved else { return false }
+                guard expense.involvesMember(where: { isMe($0, in: expense) }) else { return false }
 
                 if isMe(expense.paidByMemberId, in: expense) {
                     let otherSplits = expense.splits.filter { !isMe($0.memberId, in: expense) }

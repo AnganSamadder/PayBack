@@ -37,7 +37,7 @@ struct ExpenseDetailView: View {
 
     // At least one debtor has settled — show unsettle option
     private var anyDebtorSettled: Bool {
-        debtSplits.contains { $0.isSettled }
+        store.hasSettledDebtor(in: expense)
     }
 
     // Non-payer: the current user's own split (nil if user is payer)
@@ -72,7 +72,7 @@ struct ExpenseDetailView: View {
                 if store.canDeleteExpense(expense) {
                     Menu {
                         if iAmPayer && !isSettlementPending {
-                            if !expense.isSettled {
+                            if !store.isSettledForDisplay(expense) {
                                 Button {
                                     settleMode = .settle
                                     showSettleSheet = true
@@ -189,11 +189,14 @@ struct ExpenseDetailView: View {
                 )
 
                 ForEach(debtSplits) { split in
+                    let isMe = store.isMe(split.memberId, in: expense)
+                    let name = isMe ? "You" : memberName(for: split.memberId)
+                    let verb = split.isSettled ? "repaid" : (isMe ? "owe" : "owes")
                     HStack {
                         PaymentDetailRow(
-                            title: store.isMe(split.memberId, in: expense) ? "You owe" : "\(memberName(for: split.memberId)) owes",
+                            title: "\(name) \(verb)",
                             value: currency(split.amount),
-                            isHighlighted: store.isMe(split.memberId, in: expense)
+                            isHighlighted: isMe
                         )
                         if split.isSettled {
                             Image(systemName: "checkmark.circle.fill")
@@ -269,7 +272,7 @@ struct ExpenseDetailView: View {
     // Payer: direct expenses are always immediate; group expenses open the multi-select sheet
     private var payerActionButtons: some View {
         VStack(spacing: 10) {
-            if !expense.isSettled {
+            if !store.isSettledForDisplay(expense) {
                 Button(action: {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     if isDirect {

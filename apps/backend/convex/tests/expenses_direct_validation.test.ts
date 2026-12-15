@@ -57,7 +57,7 @@ function buildDirectExpenseArgs(args: {
   };
 }
 
-test("expenses:create atomically creates the direct expense ledger for the first expense", async () => {
+async function directExpenseFixture() {
   const t = convexTest(schema, modules);
   const now = Date.now();
   const groupId = "ee5c4e20-a456-4cc9-93ab-5513583c37b5";
@@ -83,6 +83,11 @@ test("expenses:create atomically creates the direct expense ledger for the first
   });
 
   const ownerCtx = t.withIdentity(identityFor("owner@example.com", "owner_auth_id"));
+  return { t, ownerCtx, groupId };
+}
+
+test("expenses:create atomically creates the direct expense ledger for the first expense", async () => {
+  const { t, ownerCtx, groupId } = await directExpenseFixture();
   await expect(
     ownerCtx.mutation(
       api.expenses.create,
@@ -111,6 +116,82 @@ test("expenses:create atomically creates the direct expense ledger for the first
     "friend_member"
   ]);
   expect(result.expense?.group_ref).toBe(result.group?._id);
+});
+
+test("a zero-share payer must belong to both a new and a reused direct ledger", async () => {
+  const { t, ownerCtx, groupId } = await directExpenseFixture();
+  const actor = { financial_contract_version: 2, expected_account_id: "owner_auth_id" };
+  await t.run((ctx) =>
+    ctx.db.insert("sync_materialization_state", {
+      key: "user_expense_refs_v1",
+      status: "ready",
+      processed: 0,
+      updated_at: Date.now()
+    })
+  );
+  const reload = async () =>
+    (
+      await ownerCtx.query(api.expenses.listV2, {
+        ...actor,
+        paginationOpts: { cursor: null, numItems: 8 }
+      })
+    ).page;
+  for (const [index, payer] of ["friend_member", "owner_member"].entries()) {
+    const expense = buildDirectExpenseArgs({
+      expenseId: `zero_share_${index}`,
+      groupId,
+      ownerMemberId: "owner_member",
+      otherMemberId: "friend_member"
+    });
+    expense.paid_by_member_id = payer;
+    expense.total_amount = index === 0 ? 15 : 40.88;
+    expense.splits = expense.splits.map((row) => ({
+      ...row,
+      amount: row.member_id === payer ? 0 : expense.total_amount,
+      is_settled: row.member_id === payer
+    }));
+
+    const snapshot = () =>
+      t.run(async (ctx) => ({
+        ledger: await ctx.db.query("groups").collect(),
+        expenses: await ctx.db.query("expenses").collect(),
+        visibility: await ctx.db.query("user_expenses").collect()
+      }));
+    const before = await snapshot();
+    await expect(
+      ownerCtx.mutation(api.expenses.createV2, {
+        ...actor,
+        ...expense,
+        paid_by_member_id: "outsider"
+      })
+    ).rejects.toThrow(/payer must be one of the involved member IDs/i);
+    expect(await snapshot()).toEqual(before);
+
+    const saved = await ownerCtx.mutation(api.expenses.createV2, { ...actor, ...expense });
+    expect(saved.group?.id).toBe(groupId);
+    expect(saved.expense).toMatchObject({
+      paid_by_member_id: payer,
+      splits: expense.splits,
+      group_id: groupId,
+      is_settled: false
+    });
+    // Retrying the same save must not double the debt or reopen a settled share.
+    await ownerCtx.mutation(api.expenses.createV2, { ...actor, ...expense });
+    const debt = expense.splits.find((row) => row.member_id !== payer)!;
+    const selection = { ...actor, expenseId: expense.id, splitIds: [debt.id] };
+    await ownerCtx.mutation(api.expenses.setSettlementState, { ...selection, settled: true });
+    await expect(
+      ownerCtx.mutation(api.expenses.createV2, { ...actor, ...expense })
+    ).rejects.toThrow("Cannot unsettle a settled split");
+    const repaid = await reload();
+    expect(repaid).toHaveLength(index + 1);
+    expect(repaid.find((row) => row.id === expense.id)?.is_settled).toBe(true);
+
+    await ownerCtx.mutation(api.expenses.setSettlementState, { ...selection, settled: false });
+    const reopened = (await reload()).find((row) => row.id === expense.id);
+    expect(reopened).toMatchObject({ is_settled: false, splits: expense.splits });
+  }
+  expect(await t.run(async (ctx) => ctx.db.query("groups").collect())).toHaveLength(1);
 });
 
 test("expenses:create leaves no direct expense ledger when friendship validation fails", async () => {

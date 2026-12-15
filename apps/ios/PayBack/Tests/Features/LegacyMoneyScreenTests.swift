@@ -3,17 +3,117 @@ import SwiftUI
 import Vision
 @testable import PayBack
 
-/// Render real screens with the pre-currency persisted-data shape. Ordinary
-/// model fixtures default to USD and cannot reproduce this upgrade regression.
+/// Render real screens with older records alongside the current save format.
 @MainActor
 final class LegacyMoneyScreenTests: XCTestCase {
-    func testLegacyFriendsAndDashboardKeepCompactBalances() async throws {
-        let store = AppStore(
+    private func makeStore() -> AppStore {
+        AppStore(
             persistence: MockPersistenceService(), accountService: MockAccountServiceForAppStore(),
             expenseCloudService: MockExpenseCloudServiceForAppStore(), groupCloudService: MockGroupCloudServiceForAppStore(),
             linkRequestService: MockLinkRequestServiceForAppStore(), inviteLinkService: MockInviteLinkServiceForTests(),
             skipClerkInit: true
         )
+    }
+
+    private func makeWindow() throws -> (UIWindow, UIWindow?) {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let previousWindow = scene.windows.first(where: \.isKeyWindow)
+        previousWindow?.endEditing(true)
+        return (window, previousWindow)
+    }
+
+    func testHistoryAndFriendBalanceShowPayersOutsideTheirOwnSplit() async throws {
+        let store = makeStore()
+        let me = store.currentUser
+        let friend = GroupMember(name: "Alex")
+        let ledger = SpendingGroup(name: "Alex", members: [me, friend], isDirect: true)
+        store.groups = [ledger]
+        store.friends = [AccountFriend(memberId: friend.id, name: friend.name, status: "manual")]
+        // The older record omits the payer. A new record includes the payer with a zero share.
+        let coffee = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+            group: ledger, participants: [me], splits: [ExpenseSplit(memberId: me.id, amount: 15)],
+            payerId: friend.id
+        ))
+        store.expenses = [
+            Expense(groupId: ledger.id, description: "Dinner", totalAmount: 40.88,
+                    paidByMemberId: me.id, involvedMemberIds: [friend.id],
+                    splits: [ExpenseSplit(memberId: friend.id, amount: 40.88)],
+                    contextKind: .direct, currencyCode: "USD"),
+            Expense(groupId: ledger.id, description: "Coffee", totalAmount: 15,
+                    paidByMemberId: friend.id, involvedMemberIds: coffee.members.map(\.id),
+                    splits: coffee.splits, contextKind: .direct, currencyCode: "USD")
+        ]
+
+        let (window, previousWindow) = try makeWindow()
+        defer { window.isHidden = true; previousWindow?.makeKey() }
+
+        let history = HistoryView(onExpenseTap: { _ in }).environmentObject(store)
+        let historyText = try await render(history, in: window, name: "History with two payers")
+        XCTAssertTrue(historyText.contains("Dinner"), historyText)
+        XCTAssertTrue(historyText.contains("Coffee"), historyText)
+        let detail = FriendDetailView(friend: friend).environmentObject(store)
+        let detailText = try await render(detail, in: window, name: "Friend balance after Coffee")
+        XCTAssertTrue(detailText.contains("You get"), detailText)
+        XCTAssertTrue(detailText.contains("25.88"), detailText)
+
+        // Converting the backing group does not convert earlier direct purchases.
+        var trip = ledger
+        trip.isDirect = false
+        trip.name = "Trip"
+        store.groups = [trip]
+        store.expenses.append(Expense(
+            groupId: trip.id, description: "Parking", totalAmount: 8, paidByMemberId: friend.id,
+            involvedMemberIds: [me.id], splits: [ExpenseSplit(memberId: me.id, amount: 8)],
+            contextKind: .group
+        ))
+        XCTAssertEqual(store.expenses(forFriend: friend).map(\.description).sorted(), ["Coffee", "Dinner"])
+        let groups = GroupExpensesView(friend: friend, onExpenseTap: { _ in }).environmentObject(store)
+        let groupText = try await render(groups, in: window, name: "Group history after conversion")
+        XCTAssertTrue(groupText.contains("Parking"), groupText)
+        XCTAssertFalse(groupText.contains("Coffee"), groupText)
+        XCTAssertFalse(groupText.contains("Dinner"), groupText)
+
+        let picker = SettleModal(group: trip).environmentObject(store)
+        let pickerText = try await render(picker, in: window, name: "Unpaid shares after conversion")
+        XCTAssertTrue(pickerText.contains("Coffee"), pickerText)
+        XCTAssertFalse(pickerText.contains("1/2 settled"), pickerText)
+    }
+
+    func testRepaidDirectExpenseDoesNotAskPayerToCollectAgainForAnOldZeroShare() async throws {
+        let store = makeStore()
+        let me = store.currentUser
+        let friend = GroupMember(name: "Alex")
+        let ledger = SpendingGroup(name: "Alex", members: [me, friend], isDirect: true)
+        store.groups = [ledger]
+        // An older client left the payer's explicit $0 row open after the debtor paid.
+        let expense = Expense(
+            groupId: ledger.id, description: "Coffee", totalAmount: 15, paidByMemberId: me.id,
+            involvedMemberIds: [me.id, friend.id],
+            splits: [
+                ExpenseSplit(memberId: me.id, amount: 0),
+                ExpenseSplit(memberId: friend.id, amount: 15, isSettled: true)
+            ],
+            contextKind: .direct
+        )
+        store.expenses = [expense]
+        let (window, previousWindow) = try makeWindow()
+        defer { window.isHidden = true; previousWindow?.makeKey() }
+        let view = ExpenseDetailView(expense: expense).environmentObject(store)
+        let text = try await render(view, in: window, name: "Repaid direct expense")
+        XCTAssertTrue(text.contains("Alex repaid"), text)
+        XCTAssertFalse(text.contains("Alex owes"), text)
+        XCTAssertTrue(text.contains("15.00"), text)
+        XCTAssertTrue(text.contains("Expense Settled"), text)
+        XCTAssertFalse(text.contains("Settle Expense"), text)
+        XCTAssertTrue(text.contains("Unsettle"), text)
+        XCTAssertEqual(store.expenses, [expense], "Reading the receipt must preserve the saved rows")
+    }
+
+    /// Ordinary model fixtures default to USD. Use the pre-currency shape to test upgrades.
+    func testLegacyFriendsAndDashboardKeepCompactBalances() async throws {
+        let store = makeStore()
         let friend = GroupMember(name: "Alex")
         let emptyFriend = GroupMember(name: "Chris")
         let group = SpendingGroup(name: "Weekend Trip", members: [store.currentUser, friend])
@@ -26,11 +126,7 @@ final class LegacyMoneyScreenTests: XCTestCase {
                     currencyCode: nil)
         }
 
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
-        let previousWindow = scene.windows.first(where: \.isKeyWindow)
-        previousWindow?.endEditing(true)
+        let (window, previousWindow) = try makeWindow()
         defer { window.isHidden = true; previousWindow?.makeKey() }
 
         let friends = FriendsTabView(path: .constant([]), selectedRootTab: .constant(0)).environmentObject(store)

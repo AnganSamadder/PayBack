@@ -320,6 +320,45 @@ final class UIViewsMinimalTests: XCTestCase {
         XCTAssertFalse(closureCalled)
     }
 
+    func testDirectPayerCanPayEverythingWithoutChangingTheSelectedDebt() throws {
+        let me = GroupMember(name: "Me")
+        let friend = GroupMember(name: "Friend")
+        let ledger = SpendingGroup(name: "Direct", members: [me, friend], isDirect: true)
+        for (payer, debtor) in [(me, friend), (friend, me)] {
+            let debt = ExpenseSplit(memberId: debtor.id, amount: 15)
+            let selection = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+                group: ledger, participants: [debtor], splits: [debt], payerId: payer.id
+            ))
+            XCTAssertEqual(selection.members.map(\.id), [debtor.id, payer.id])
+            XCTAssertEqual(selection.splits.first, debt)
+            XCTAssertEqual(selection.splits.last?.amount, 0)
+            XCTAssertEqual(selection.splits.last?.memberId, payer.id)
+            XCTAssertEqual(selection.splits.last?.isSettled, true)
+            XCTAssertNil(AddExpenseFlowLogic.saveSelection(
+                group: ledger, participants: [debtor], splits: [debt], payerId: UUID()
+            ))
+            XCTAssertNil(AddExpenseFlowLogic.saveSelection(
+                group: SpendingGroup(name: "Trip", members: [me, friend]),
+                participants: [debtor], splits: [debt], payerId: payer.id
+            ))
+            let unchanged = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+                group: ledger, participants: selection.members, splits: selection.splits, payerId: payer.id
+            ))
+            XCTAssertEqual(unchanged.splits, selection.splits)
+
+            var manual = selection.splits
+            manual[1].isSettled = false
+            let explicitZero = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+                group: ledger, participants: selection.members, splits: manual, payerId: payer.id
+            ))
+            XCTAssertEqual(explicitZero.splits, selection.splits, "Keep the original row IDs and debt")
+            let group = SpendingGroup(name: "Trip", members: [me, friend])
+            XCTAssertEqual(AddExpenseFlowLogic.saveSelection(
+                group: group, participants: selection.members, splits: manual, payerId: payer.id
+            )?.splits, manual)
+        }
+    }
+
     func test_addExpensePayerLogic_defaultPayer_doesNotTrustCreatorMarker() {
         let other = GroupMember(name: "Angan", isCurrentUser: false)
         let me = GroupMember(name: "Test User", isCurrentUser: true)
