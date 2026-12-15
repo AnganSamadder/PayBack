@@ -25,10 +25,10 @@ jobs:
       - name: Plan iOS test matrix
         id: ios-test-plan
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo 'matrix={"sanitizer":["none"],"include":[{"sanitizer":"none","timeout":90}]}' >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo 'matrix={"include":[{"sanitizer":"none","timeout":90}]}' >> "$GITHUB_OUTPUT"
           else
-            echo 'matrix={"sanitizer":["none","thread","address"],"include":[{"sanitizer":"none","timeout":90},{"sanitizer":"thread","timeout":90},{"sanitizer":"address","timeout":90}]}' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"sanitizer":"none","timeout":90},{"sanitizer":"thread","timeout":90},{"sanitizer":"address","timeout":90}]}' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout
@@ -191,7 +191,7 @@ jobs:
         run: bun run test:e2e
 
   # ──────────────────────────────────────────────────────────────
-  # Tier 2b — macOS jobs (10x cost, gated behind quality-gate)
+  # Tier 2b — macOS jobs (gated behind quality-gate)
   # Skipped when PR title contains [skip-ios]
   # ──────────────────────────────────────────────────────────────
   ios-build:
@@ -364,17 +364,10 @@ jobs:
               summary.write(f"\n- Using simulator **{name}** (iOS {version_str})\n")
           PY
 
-      - name: Boot Selected Simulator
-        run: |
-          echo "Booting simulator ${SIMULATOR_NAME:-unknown} (${SIMULATOR_UDID:-unset})"
-          open -a Simulator || true
-          xcrun simctl boot "$SIMULATOR_UDID" || echo "Simulator already booted or boot failed"
-          xcrun simctl bootstatus "$SIMULATOR_UDID" -b || true
-          xcrun simctl list devices iPhone | grep -A1 "${SIMULATOR_UDID}"
-          sleep 5
-
+      # Compiling for a simulator destination does not require booting it.
       - name: Build
         run: |
+          set -o pipefail
           xcodebuild \
             -project PayBack.xcodeproj \
             -scheme PayBack \

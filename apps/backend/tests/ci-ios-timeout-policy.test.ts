@@ -1,58 +1,64 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-type MatrixEntry = { sanitizer: string; timeout: number };
+const workflow = readFileSync(resolve(process.cwd(), "../../.github/workflows/ci.yml"), "utf8");
+const build = workflow.split("\n  ios-build:")[1].split("\n  ios-tests:")[0];
+const tests = workflow.split("\n  ios-tests:")[1];
 
-function emittedMatrices(source: string): { pullRequest: MatrixEntry[]; mainPush: MatrixEntry[] } {
-  const blocks = [...source.matchAll(/echo 'matrix=(\{[^']+\})' >> "\$GITHUB_OUTPUT"/g)].map(
-    (match) => (JSON.parse(match[1]) as { include: MatrixEntry[] }).include
-  );
-  if (blocks.length !== 2) {
-    throw new Error(
-      `Expected 2 emitted iOS test matrices (PR + main push), found ${blocks.length}`
-    );
+function plan(event: string) {
+  const script = workflow.match(/id: ios-test-plan\n +run: \|\n((?: {10}.*\n)+)/)?.[1];
+  if (!script) throw new Error("Missing iOS test planner");
+  const directory = mkdtempSync(resolve(tmpdir(), "ios-plan-"));
+  const output = resolve(directory, "output");
+  try {
+    execFileSync("bash", ["-ec", script], {
+      env: { GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output }
+    });
+    const line = readFileSync(output, "utf8");
+    expect(line).toMatch(/^matrix=/);
+    return JSON.parse(line.slice("matrix=".length));
+  } finally {
+    rmSync(directory, { recursive: true });
   }
-  const [pullRequest, mainPush] = blocks;
-  return { pullRequest, mainPush };
 }
 
-function sanitizerTimeout(
-  include: MatrixEntry[],
-  sanitizer: "none" | "thread" | "address"
-): number {
-  const entry = include.find((candidate) => candidate.sanitizer === sanitizer);
-  if (!entry) throw new Error(`Missing timeout for ${sanitizer} sanitizer job`);
-  return entry.timeout;
-}
-
-describe("iOS CI timeout policy", () => {
-  const workflow = readFileSync(resolve(process.cwd(), "../../.github/workflows/ci.yml"), "utf8");
-  const localParityScript = readFileSync(
-    resolve(process.cwd(), "../../scripts/test-ci-locally.sh"),
-    "utf8"
-  );
-  const { pullRequest, mainPush } = emittedMatrices(workflow);
-
-  it("runs only the normal iOS leg on PRs", () => {
-    expect(pullRequest.map((entry) => entry.sanitizer)).toEqual(["none"]);
+describe("iOS CI policy", () => {
+  it("runs only the normal suite on PRs", () => {
+    expect(plan("pull_request")).toEqual({ include: [{ sanitizer: "none", timeout: 90 }] });
   });
 
-  it("allows the full standard suite to finish on hosted Xcode runners", () => {
-    expect(sanitizerTimeout(pullRequest, "none")).toBeGreaterThanOrEqual(90);
-    expect(sanitizerTimeout(mainPush, "none")).toBeGreaterThanOrEqual(90);
+  it("runs the normal suite and both sanitizers on main pushes", () => {
+    expect(plan("push")).toEqual({
+      include: [
+        { sanitizer: "none", timeout: 90 },
+        { sanitizer: "thread", timeout: 90 },
+        { sanitizer: "address", timeout: 90 }
+      ]
+    });
   });
 
-  it("gives serialized sanitizer suites additional headroom", () => {
-    expect(sanitizerTimeout(mainPush, "thread")).toBeGreaterThanOrEqual(90);
-    expect(sanitizerTimeout(mainPush, "address")).toBeGreaterThanOrEqual(90);
+  it("uses the quality gate matrix and its timeout for iOS tests", () => {
+    expect(workflow).toContain("ios-test-matrix: ${{ steps.ios-test-plan.outputs.matrix }}");
+    expect(tests).toContain("matrix: ${{ fromJSON(needs.quality-gate.outputs.ios-test-matrix) }}");
+    expect(tests).toContain("timeout-minutes: ${{ matrix.timeout }}");
+    expect(tests).not.toContain("matrix.run_on_pr");
   });
 
-  it("wires the ios-tests job timeout from the generated matrix", () => {
-    expect(workflow).toContain("timeout-minutes: ${{ matrix.timeout }}");
+  it("boots a simulator only for tests and propagates build failures through xcpretty", () => {
+    expect(build).not.toMatch(/simctl boot|open -a Simulator/);
+    expect(build).toContain("set -o pipefail");
+    expect(build).toContain("clean build | xcpretty");
+    expect(tests).toContain("simctl bootstatus");
   });
 
   it("keeps the local parity script's documented budgets synchronized", () => {
+    const localParityScript = readFileSync(
+      resolve(process.cwd(), "../../scripts/test-ci-locally.sh"),
+      "utf8"
+    );
     expect(localParityScript).not.toContain("CI_JOB_TIMEOUT_MINUTES=75");
     expect(localParityScript.match(/CI_JOB_TIMEOUT_MINUTES=90/g)).toHaveLength(1);
   });
