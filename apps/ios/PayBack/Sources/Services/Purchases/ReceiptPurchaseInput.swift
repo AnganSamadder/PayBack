@@ -17,6 +17,7 @@ struct ReceiptPurchaseItem: Identifiable, Sendable, Equatable, Decodable {
 
 /// A checked receipt. Only the title, date, total and approved shares go into the expense.
 struct ReceiptPurchaseInput: Sendable, Equatable {
+    let requestID: String
     let merchant: String
     let date: String
     let amountMinor: Int64
@@ -26,11 +27,12 @@ struct ReceiptPurchaseInput: Sendable, Equatable {
     let tipMinor: Int64
     let discountMinor: Int64
 
-    init(merchant: String, date: String, amountMinor: Int64,
+    init(requestID: String = UUID().uuidString, merchant: String, date: String, amountMinor: Int64,
          receiptText: String = "", items: [ReceiptPurchaseItem], taxMinor: Int64 = 0,
          tipMinor: Int64 = 0, discountMinor: Int64 = 0) throws {
         let merchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !merchant.isEmpty, merchant.utf16.count <= 200, receiptText.utf16.count <= 20_000,
+        guard !requestID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, requestID.utf16.count <= 200,
+              !merchant.isEmpty, merchant.utf16.count <= 200, receiptText.utf16.count <= 20_000,
               ReceiptMoney.isValidDate(date) else {
             throw PurchaseFlowError.actionable("Add a merchant and a valid date. Keep pasted receipt text under 20,000 characters.")
         }
@@ -38,6 +40,7 @@ struct ReceiptPurchaseInput: Sendable, Equatable {
         guard total == amountMinor else {
             throw PurchaseFlowError.actionable("Items plus tax and tip, minus discount, must match the receipt total.")
         }
+        self.requestID = requestID
         self.merchant = merchant
         self.date = date
         self.amountMinor = amountMinor

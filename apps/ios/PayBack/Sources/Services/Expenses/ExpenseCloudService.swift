@@ -20,6 +20,7 @@ struct SavedExpenseResult: Sendable {
 }
 
 protocol ExpenseCloudService: Sendable {
+    func saveExpense(_ expense: Expense, participants: [ExpenseParticipant], expectedAccountId: String, purchaseSources: [PurchaseSourceReference]) async throws -> SavedExpenseResult
     func setSettlementState(expenseId: UUID, splitIds: Set<UUID>, settled: Bool, expectedAccountId: String) async throws -> Expense
     func clearAllData(expectedAccountId: String) async throws
     func clearLegacyMockExpenses(expectedAccountId: String) async throws
@@ -40,6 +41,12 @@ protocol ExpenseCloudService: Sendable {
 }
 
 extension ExpenseCloudService {
+    func saveExpense(_ expense: Expense, participants: [ExpenseParticipant], expectedAccountId: String,
+                     purchaseSources: [PurchaseSourceReference]) async throws -> SavedExpenseResult {
+        guard purchaseSources.isEmpty else { throw PayBackError.configurationMissing(service: "Purchase expense confirmation") }
+        return try await saveExpense(expense, participants: participants, expectedAccountId: expectedAccountId)
+    }
+
     func setSettlementState(expenseId: UUID, splitIds: Set<UUID>, settled: Bool, expectedAccountId: String) async throws -> Expense {
         throw PayBackError.configurationMissing(service: "Exact expense share settlement")
     }

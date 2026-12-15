@@ -9,12 +9,19 @@ protocol ConvexServiceTransport: Sendable {
     func query<Response: Decodable & Sendable>(
         _ name: String, arguments: [String: String], yielding: Response.Type
     ) async throws -> Response
+    func action<Response: Decodable & Sendable>(
+        _ name: String, arguments: [String: String], yielding: Response.Type
+    ) async throws -> Response
     func mutation<Response: Decodable & Sendable>(
         _ name: String, arguments: [String: String], yielding: Response.Type
     ) async throws -> Response
 }
 
 extension ConvexServiceTransport {
+    func action<Response: Decodable & Sendable>(
+        _ name: String, arguments: [String: String], yielding: Response.Type
+    ) async throws -> Response { throw ConvexServiceTransportError.liveClientUnavailable }
+
     func queryPreservingHistory<Response: Decodable & Sendable>(
         _ name: String, arguments: [String: String], yielding: Response.Type
     ) async throws -> Response {
@@ -85,6 +92,15 @@ actor LiveConvexServiceTransport: ConvexServiceTransport {
             throw ConvexBackendErrorMapper.preservingHistory(error)
         }
         throw ConvexServiceTransportError.streamEndedWithoutValue
+    }
+
+    func action<Response: Decodable & Sendable>(
+        _ name: String, arguments encoded: [String: String], yielding: Response.Type
+    ) async throws -> Response {
+        try Task.checkCancellation()
+        let result: Response = try await client.action(name, with: arguments(encoded))
+        try Task.checkCancellation()
+        return result
     }
 
     func mutation<Response: Decodable & Sendable>(

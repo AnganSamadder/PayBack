@@ -28,6 +28,7 @@ struct RootView: View {
     @State private var tabLayout = RootTabLayout()
     @State private var showAddOverlay: Bool = false
     @State private var showReceipt = false
+    @State private var showPurchases = false
     @State private var selectedGroupForNewExpense: SpendingGroup?
     @State private var backgroundSnapshot: UIImage?
     @State private var showPickerUI: Bool = false
@@ -204,6 +205,11 @@ struct RootView: View {
                                 backgroundSnapshot = nil
                                 showReceipt = true
                             },
+                            onPurchases: {
+                                closeAdd()
+                                backgroundSnapshot = nil
+                                showPurchases = true
+                            },
                             onSelectGroup: { group in
                                 withAnimation(.easeInOut(duration: 0.2)) {
                                     showPickerUI = false
@@ -243,6 +249,7 @@ struct RootView: View {
         } action: { tabLayout = $0 }
         // keep preference available; circle rendered inside ZStack above
         .sheet(isPresented: $showReceipt) { ReceiptIntakeView() }
+        .sheet(isPresented: $showPurchases) { PurchaseInboxView() }
         .sheet(isPresented: $showInviteClaim) {
             if let tokenId = inviteTokenToShow {
                 InviteLinkClaimView(tokenId: tokenId)
@@ -306,6 +313,7 @@ struct RootView: View {
     private func resetAccountScopedPresentation() {
         tabNavigationState.resetAllToRoot()
         showReceipt = false
+        showPurchases = false
         showAddOverlay = false
         showPickerUI = false
         showExpandingCircle = false
@@ -390,6 +398,7 @@ private struct TargetPicker: View {
     @EnvironmentObject var store: AppStore
     let onClose: () -> Void
     let onReceipt: () -> Void
+    let onPurchases: () -> Void
     let onSelectGroup: (SpendingGroup) -> Void
     let onSelectFriend: (GroupMember) -> Void
     let onSelectFriends: ([GroupMember]) -> Void
@@ -552,6 +561,14 @@ private struct TargetPicker: View {
                     .purchaseCard()
                 }
                 .accessibilityIdentifier("add.receipt")
+                .padding(.horizontal)
+                Button(action: onPurchases) {
+                    Label("Bank purchases", systemImage: "creditcard")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("add.purchases")
                 .padding(.horizontal).padding(.vertical, 12)
             }
         }

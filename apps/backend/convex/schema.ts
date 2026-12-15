@@ -1,7 +1,102 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { bankDisconnectReason } from "./purchaseBankConfig";
 
 export default defineSchema({
+  purchase_connections: defineTable({
+    owner_id: v.id("accounts"),
+    item_id: v.string(),
+    source_kind: v.optional(v.literal("receipt")),
+    environment: v.union(v.literal("sandbox"), v.literal("production")),
+    institution_name: v.string(),
+    status: v.union(v.literal("active"), v.literal("reauth_required"), v.literal("disconnected")),
+    cursor: v.optional(v.string()),
+    generation: v.number(),
+    last_synced_at: v.optional(v.number()),
+    disconnect_reason: v.optional(bankDisconnectReason),
+    revocation_complete: v.optional(v.literal(true)),
+    last_error: v.optional(v.string()),
+    sync_lease: v.optional(v.string()),
+    sync_lease_expires_at: v.optional(v.number()),
+    created_at: v.number(),
+    updated_at: v.number()
+  })
+    .index("by_owner", ["owner_id"])
+    .index("by_owner_created", ["owner_id", "created_at"])
+    .index("by_owner_item", ["owner_id", "item_id"])
+    .index("by_owner_source", ["owner_id", "source_kind"])
+    .index("by_revocation", ["source_kind", "status", "revocation_complete", "updated_at"])
+    .index("by_source_status_updated", ["source_kind", "status", "updated_at"])
+    .index("by_status_updated", ["status", "updated_at"])
+    .index("by_item", ["item_id"]),
+  purchase_connection_secrets: defineTable({
+    connection_id: v.id("purchase_connections"),
+    access_token: v.string()
+  }).index("by_connection", ["connection_id"]),
+  purchase_link_sessions: defineTable({
+    owner_id: v.id("accounts"),
+    link_token: v.string(),
+    link_customization_name: v.optional(v.string()),
+    environment: v.union(v.literal("sandbox"), v.literal("production")),
+    lease: v.optional(v.string()),
+    lease_expires_at: v.optional(v.number()),
+    last_polled_at: v.optional(v.number()),
+    created_at: v.number(),
+    expires_at: v.number(),
+    completed: v.boolean()
+  })
+    .index("by_owner_completed", ["owner_id", "completed"])
+    .index("by_owner_completed_created", ["owner_id", "completed", "created_at"])
+    .index("by_owner_created", ["owner_id", "created_at"])
+    .index("by_completed_created", ["completed", "created_at"])
+    .index("by_completed_polled", ["completed", "last_polled_at"]),
+  imported_purchases: defineTable({
+    owner_id: v.id("accounts"),
+    connection_id: v.id("purchase_connections"),
+    source_kind: v.optional(v.literal("receipt")),
+    receipt_request_id: v.optional(v.string()),
+    receipt_text: v.optional(v.string()),
+    items: v.optional(
+      v.array(v.object({ id: v.string(), name: v.string(), amount_minor: v.number() }))
+    ),
+    tax_minor: v.optional(v.number()),
+    tip_minor: v.optional(v.number()),
+    discount_minor: v.optional(v.number()),
+    distinct_reviews: v.optional(
+      v.array(
+        v.object({
+          purchase_id: v.id("imported_purchases"),
+          source_signature: v.string(),
+          candidate_signature: v.string()
+        })
+      )
+    ),
+    provider_transaction_id: v.string(),
+    provider_account_id: v.string(),
+    merchant: v.string(),
+    description: v.string(),
+    amount_minor: v.number(),
+    unrounded_amount: v.optional(v.string()),
+    currency_code: v.string(),
+    date: v.string(),
+    pending: v.boolean(),
+    pending_transaction_id: v.optional(v.string()),
+    excluded_reason: v.optional(v.string()),
+    removed: v.boolean(),
+    review_status: v.union(v.literal("new"), v.literal("dismissed"), v.literal("converted")),
+    revision: v.number(),
+    expense_ref: v.optional(v.id("expenses")),
+    created_at: v.number(),
+    updated_at: v.number()
+  })
+    .index("by_owner_date", ["owner_id", "date"])
+    .index("by_owner_date_amount", ["owner_id", "date", "amount_minor", "currency_code"])
+    .index("by_owner_expense", ["owner_id", "expense_ref"])
+    .index("by_owner_receipt_request", ["owner_id", "receipt_request_id"])
+    .index("by_owner_created", ["owner_id", "created_at"])
+    .index("by_connection_transaction", ["connection_id", "provider_transaction_id"])
+    .index("by_owner_transaction", ["owner_id", "provider_transaction_id"])
+    .index("by_connection", ["connection_id"]),
   friend_deletion_items: defineTable({
     job_id: v.id("friend_deletion_jobs"),
     entity_kind: v.union(v.literal("group"), v.literal("expense")),

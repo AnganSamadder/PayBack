@@ -50,6 +50,42 @@ final class ReceiptPurchaseTests: XCTestCase {
                        [me.id: 15, alex.id: 10])
     }
 
+    func testImportedItemSharesExcludeOriginalReceiptText() throws {
+        let me = GroupMember(name: "You")
+        let alex = GroupMember(name: "Alex")
+        let group = SpendingGroup(name: "Dinner", members: [me, alex])
+        let purchase = try JSONDecoder().decode(ImportedPurchase.self, from: Data("""
+        {"id":"meal","connection_id":"receipts","merchant":"Cafe","description":"Cafe","amount_minor":2500,
+         "currency_code":"USD","date":"2026-12-12","pending":false,"removed":false,"review_status":"new",
+         "revision":1,"updated_at":1,"source_kind":"receipt","receipt_text":"Private order number",
+         "items":[{"id":"a","name":"Tacos","amount_minor":1200},{"id":"b","name":"Churros","amount_minor":800}],
+         "tax_minor":200,"tip_minor":400,"discount_minor":100}
+        """.utf8))
+        let amounts = try ReceiptItemSplit.allocate(items: XCTUnwrap(purchase.items),
+            assignments: ["a": [me.id], "b": [alex.id]], taxMinor: 200, tipMinor: 400,
+            discountMinor: 100, participantIDs: [me.id, alex.id])
+        let draft = try PurchaseBill([purchase]).draft(.items(["a": [me.id], "b": [alex.id]]),
+                                                       group: group, payerID: me.id)
+        XCTAssertEqual(draft.amounts, amounts.mapValues { Double($0) / 100 })
+        XCTAssertEqual(draft.description, "Cafe")
+        XCTAssertEqual(draft.payerID, me.id)
+        XCTAssertEqual(draft.amount, 25)
+        XCTAssertEqual(try ExpenseMoneyLogic.allocate(total: draft.amount, weights: draft.amounts),
+                       [me.id: 15, alex.id: 10])
+    }
+
+    func testReceiptMetadataDecodesWholeCentsAndOldRecordsRemainReadable() throws {
+        let prefix = """
+        {"id":"p1","connection_id":"c1","merchant":"Cafe","description":"Cafe","amount_minor":400,"currency_code":"USD","date":"2026-11-17","pending":false,"removed":false,"review_status":"new","revision":1,"updated_at":1
+        """
+        let legacy = try JSONDecoder().decode(ImportedPurchase.self, from: Data((prefix + "}").utf8))
+        XCTAssertNil(legacy.source_kind)
+        let receipt = try JSONDecoder().decode(ImportedPurchase.self, from: Data((prefix + """
+        ,"source_kind":"receipt","items":[{"id":"coffee","name":"Coffee","amount_minor":350}],"tax_minor":50,"tip_minor":0,"discount_minor":0}
+        """).utf8))
+        XCTAssertEqual(receipt.items?.first?.amountMinor, 350)
+    }
+
     func testReceiptRequiresExactTotalAndRealDate() throws {
         let item = ReceiptPurchaseItem(id: "coffee", name: "Coffee", amountMinor: 350)
         let input = try ReceiptPurchaseInput(merchant: " Cafe ", date: "2026-11-17", amountMinor: 400,

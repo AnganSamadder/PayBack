@@ -121,7 +121,9 @@ struct PurchaseHero: View {
             Text(PurchaseStyle.money(bill.totalMinor))
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .monospacedDigit().minimumScaleFactor(0.65).lineLimit(1)
-            Text(bill.date, format: .dateTime.month(.abbreviated).day().year())
+            let detail = bill.isCombined ? "\(bill.sources.count) purchases" :
+                bill.date.formatted(date: .abbreviated, time: .omitted)
+            Text(bill.isImported ? "You paid · \(detail)" : detail)
                 .font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

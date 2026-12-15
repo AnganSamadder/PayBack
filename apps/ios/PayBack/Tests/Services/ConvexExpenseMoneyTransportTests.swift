@@ -68,6 +68,36 @@ final class ConvexExpenseMoneyTransportTests: XCTestCase {
         XCTAssertEqual(try decode(Double.self, call.arguments["total_amount"]), 10)
     }
 
+    func testCombinedSourcesCarryOnlyTheReviewedIDsAndNumericRevisions() async throws {
+        let expense = Expense(groupId: UUID(), description: "Weekend", totalAmount: 10,
+            paidByMemberId: a, involvedMemberIds: [a], splits: [ExpenseSplit(memberId: a, amount: 10)])
+        let transport = ExpenseMoneyRecordingTransport(responses: [try savedJSON(expense, groupId: expense.groupId)])
+        let sources = [PurchaseSourceReference(id: "first", revision: 2), PurchaseSourceReference(id: "second", revision: 3)]
+        _ = try await ConvexExpenseService(transport: transport).saveExpense(expense, participants: [],
+            expectedAccountId: "account-a", purchaseSources: sources)
+        let recorded = await transport.recordedCalls()
+        let call = try XCTUnwrap(recorded.first)
+        XCTAssertEqual(call.name, "expenses:createV2")
+        XCTAssertEqual(try decode([PurchaseSourceReference].self, call.arguments["purchase_sources"]), sources)
+        XCTAssertNil(call.arguments["purchase_id"])
+        XCTAssertNil(call.arguments["purchase_revision"])
+        XCTAssertFalse(call.arguments["purchase_sources", default: ""].contains("$integer"))
+    }
+
+    func testImportedSaveCarriesSourceRevisionAsNumberAndStableExpenseID() async throws {
+        let expense = Expense(groupId: UUID(), description: "Imported", totalAmount: 10,
+            paidByMemberId: a, involvedMemberIds: [a], splits: [ExpenseSplit(memberId: a, amount: 10)])
+        let transport = ExpenseMoneyRecordingTransport(responses: [try savedJSON(expense, groupId: expense.groupId)])
+        _ = try await ConvexExpenseService(transport: transport).saveExpense(expense, participants: [],
+            expectedAccountId: "account-a", purchaseSources: [.init(id: "purchase-source", revision: 7)])
+        let recorded = await transport.recordedCalls()
+        let call = try XCTUnwrap(recorded.first)
+        XCTAssertEqual(try decode(String.self, call.arguments["purchase_id"]), "purchase-source")
+        XCTAssertEqual(try decode(Double.self, call.arguments["purchase_revision"]), 7)
+        XCTAssertEqual(try decode(String.self, call.arguments["id"]), expense.id.uuidString)
+        XCTAssertFalse(call.arguments["purchase_revision", default: ""].contains("$integer"))
+    }
+
     func testDirectSaveReturnsServerSelectedLedger() async throws {
         let expense = Expense(groupId: UUID(), description: "Direct", totalAmount: 10, paidByMemberId: a, involvedMemberIds: [a, b], splits: [ExpenseSplit(memberId: a, amount: 5), ExpenseSplit(memberId: b, amount: 5)], contextKind: .direct)
         let canonicalGroup = UUID()
@@ -250,5 +280,37 @@ private actor ProjectionSnapshotExpenseService: ExpenseCloudService {
     func deleteExpense(_ id: UUID) async throws {}
     func deleteDebugExpenses() async throws {}
     func clearLegacyMockExpenses() async throws {}
+}
+
+private actor PurchaseActionRecordingTransport: ConvexServiceTransport {
+    private var recorded: (String, [String: String])?
+    func call() -> (String, [String: String])? { recorded }
+    func query<Response: Decodable & Sendable>(_ name: String, arguments: [String: String], yielding: Response.Type) async throws -> Response {
+        throw CancellationError()
+    }
+    func mutation<Response: Decodable & Sendable>(_ name: String, arguments: [String: String], yielding: Response.Type) async throws -> Response {
+        throw CancellationError()
+    }
+    func action<Response: Decodable & Sendable>(_ name: String, arguments: [String: String], yielding: Response.Type) async throws -> Response {
+        recorded = (name, arguments)
+        return try JSONDecoder().decode(Response.self, from: Data("""
+        {"url":"https://secure.plaid.com/link/synthetic"}
+        """.utf8))
+    }
+}
+
+final class ConvexPurchaseActionTransportTests: XCTestCase {
+    func testBankLinkOnlySendsTheExpectedOwnerAndOptionalConnection() async throws {
+        let transport = PurchaseActionRecordingTransport()
+        let service = ConvexPurchaseService(transport: transport)
+        let url = try await service.createHostedLink(expectedAccountID: "account-a", connectionID: nil)
+        XCTAssertEqual(url.host, "secure.plaid.com")
+        let initial = await transport.call()
+        XCTAssertEqual(initial?.0, "purchaseConnections:createHostedLink")
+        XCTAssertEqual(initial?.1, ["expected_account_id": "\"account-a\""])
+        _ = try await service.createHostedLink(expectedAccountID: "account-a", connectionID: "bank-1")
+        let repair = await transport.call()
+        XCTAssertEqual(repair?.1, ["expected_account_id": "\"account-a\"", "connection_id": "\"bank-1\""])
+    }
 }
 #endif

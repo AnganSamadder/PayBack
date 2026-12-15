@@ -81,7 +81,7 @@ struct PurchaseLineEditor: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 14) {
-            Text("Who had each item?").font(.headline)
+            Text(bill.isCombined ? "Who shares each purchase?" : "Who had each item?").font(.headline)
             ForEach(bill.items) { item in
                 VStack(alignment: .leading, spacing: 12) {
                     PurchaseAmountRow(title: item.name, cents: item.amountMinor).font(.headline)
@@ -231,6 +231,9 @@ struct PurchaseLines: View {
             if bill.tax > 0 { PurchaseAmountRow(title: "Tax", cents: bill.tax) }
             if bill.tip > 0 { PurchaseAmountRow(title: "Tip", cents: bill.tip) }
             if bill.discount > 0 { PurchaseAmountRow(title: "Discount", cents: -bill.discount) }
+            if let text = bill.sources.first?.receipt_text, !bill.isCombined, !text.isEmpty {
+                DisclosureGroup("Original receipt text") { Text(text).font(.caption).textSelection(.enabled) }
+            }
         }.font(.subheadline)
     }
 }

@@ -1,0 +1,7 @@
+{
+  "deploymentUrl": "https://payback-example-disabled.convex.cloud",
+  "deploymentId": 1,
+  "expiresAt": "2000-01-01T00:00:00Z",
+  "projectId": 1494012,
+  "reference": "angan:payback-13abc:dev/connected-purchases-acceptance"
+}

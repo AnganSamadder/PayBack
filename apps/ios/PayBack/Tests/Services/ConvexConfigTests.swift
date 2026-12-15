@@ -29,6 +29,35 @@ final class ConvexConfigTests: XCTestCase {
 
     // MARK: - ConvexConfig Tests
 
+    #if DEBUG && targetEnvironment(simulator)
+    func testPurchaseAcceptanceRequiresAnUnexpiredIsolatedPayBackDeployment() throws {
+        let host = "https://synthetic-acceptance-1.convex.cloud"
+        let expiry = Date(timeIntervalSince1970: 1_893_456_000)
+        let target: [String: Any] = [
+            "projectId": 1494012, "deploymentId": 123,
+            "reference": "angan:payback-13abc:dev/connected-purchases-acceptance",
+            "expiresAt": "2030-01-01T00:00:00Z", "deploymentUrl": host
+        ]
+        func resolve(_ changes: [String: Any], at now: Date = Date(timeIntervalSince1970: 1_893_455_999)) throws -> String? {
+            let data = try JSONSerialization.data(withJSONObject: target.merging(changes) { _, new in new })
+            return ConvexConfig.purchaseAcceptanceURL(from: data, now: now)
+        }
+        XCTAssertEqual(try resolve([:]), host)
+        XCTAssertNil(try resolve([:], at: expiry))
+        XCTAssertNil(try resolve([:], at: expiry.addingTimeInterval(1)))
+        XCTAssertNil(try resolve(["expiresAt": NSNull()]))
+        XCTAssertNil(try resolve(["expiresAt": "invalid"]))
+        XCTAssertNil(try resolve(["projectId": 42]))
+        XCTAssertNil(try resolve(["deploymentId": 0]))
+        XCTAssertNil(try resolve(["reference": "prod"]))
+        for wrongHost in [ConvexEnvironment.production.url, ConvexEnvironment.development.url,
+                          "http://synthetic.convex.cloud", host + ".example.org", host + "/",
+                          "https://user@synthetic.convex.cloud", "https://local.convex.cloud:443"] {
+            XCTAssertNil(try resolve(["deploymentUrl": wrongHost]), wrongHost)
+        }
+    }
+    #endif
+
     func testConvexConfig_currentEnvironment_isSet() {
         // In DEBUG, should be development; in release, production
         // Just verify it has a valid value

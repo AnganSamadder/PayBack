@@ -1,5 +1,11 @@
 import { assertGroupHistoryReady } from "./groupHistory";
 import { validateExpenseMoney } from "./moneyValidation";
+import {
+  assertPurchaseCanConvert,
+  assertPurchaseDuplicatesReviewed,
+  cleanupPurchasesPage,
+  requireOwnedPurchase
+} from "./purchases";
 import { findCanonicalDirectLedger } from "./directLedger";
 import {
   assertFinancialContract,
@@ -466,6 +472,11 @@ const expenseArgs = {
   expected_account_id: v.optional(v.string()),
   expected_account_email: v.optional(v.string()),
   currency_code: v.optional(v.string()),
+  purchase_id: v.optional(v.id("imported_purchases")),
+  purchase_revision: v.optional(v.number()),
+  purchase_sources: v.optional(
+    v.array(v.object({ id: v.id("imported_purchases"), revision: v.number() }))
+  ),
   id: v.string(), // Client UUID
   context_kind: v.optional(
     v.union(v.literal("group"), v.literal("direct"), v.literal("grouped_individual"))
@@ -530,6 +541,85 @@ function expenseIdentityShape(
   });
 }
 
+// Keep the single-source wire format. Combining is an explicit, bounded operation.
+// All source checks, ledger creation and consumption share one Convex transaction.
+async function reviewedPurchaseSources(
+  ctx: MutationCtx,
+  user: Doc<"accounts">,
+  args: ExpenseCreateArgs
+) {
+  if (args.purchase_sources !== undefined) {
+    if (
+      args.purchase_id !== undefined ||
+      args.purchase_revision !== undefined ||
+      args.purchase_sources.length < 2 ||
+      args.purchase_sources.length > 8
+    )
+      throw new Error("Choose between two and eight purchases to combine");
+  } else if ((args.purchase_id === undefined) !== (args.purchase_revision === undefined)) {
+    throw new Error("Refresh the purchase before saving");
+  }
+  const refs =
+    args.purchase_sources ??
+    (args.purchase_id ? [{ id: args.purchase_id, revision: args.purchase_revision! }] : []);
+  const sources: Doc<"imported_purchases">[] = [];
+  if (!refs.length) return sources;
+  if (new Set(refs.map((ref) => ref.id)).size !== refs.length)
+    throw new Error("Choose each purchase only once");
+  for (const ref of refs) {
+    const { purchase } = await requireOwnedPurchase(ctx, ref.id, args.expected_account_id);
+    sources.push(purchase);
+  }
+  const saved = sources.find((row) => row.expense_ref)?.expense_ref;
+  if (saved) {
+    // An interrupted confirmation may retry the exact set in a different order. A
+    // partial overlap must never look like a successful confirmation of new money.
+    const prior = await ctx.db.get(saved);
+    if (
+      !prior ||
+      prior.id !== args.id ||
+      prior.owner_id !== user._id ||
+      sources.some((row) => row.expense_ref !== saved)
+    )
+      throw new Error("Purchase already converted to an expense");
+    const linked = await ctx.db
+      .query("imported_purchases")
+      .withIndex("by_owner_expense", (q) => q.eq("owner_id", user._id).eq("expense_ref", saved))
+      .take(sources.length + 1);
+    if (linked.length !== sources.length)
+      throw new Error("Purchase already converted to an expense");
+    return sources;
+  }
+
+  const transactions = new Set<string>();
+  let total = 0;
+  for (const [index, purchase] of sources.entries()) {
+    assertPurchaseCanConvert(purchase);
+    if (!Number.isSafeInteger(refs[index].revision) || refs[index].revision !== purchase.revision)
+      throw new Error("Purchase changed; review the latest purchase before saving");
+    if (transactions.has(purchase.provider_transaction_id))
+      throw new Error("The same transaction cannot be included twice");
+    transactions.add(purchase.provider_transaction_id);
+    const related = await ctx.db
+      .query("imported_purchases")
+      .withIndex("by_owner_transaction", (q) =>
+        q.eq("owner_id", user._id).eq("provider_transaction_id", purchase.provider_transaction_id)
+      )
+      .take(33);
+    if (related.length > 32)
+      throw new Error("Purchase identity requires maintenance before conversion");
+    if (related.some((other) => other.expense_ref || other.review_status === "converted"))
+      throw new Error("Purchase already converted to an expense");
+    await assertPurchaseDuplicatesReviewed(ctx, purchase);
+    total += purchase.amount_minor;
+  }
+  if (args.currency_code !== "USD" || args.total_amount !== total / 100)
+    throw new Error("Purchase amount or currency changed; review it before saving");
+  if ((await resolveLiveAccountForMember(ctx, args.paid_by_member_id))?._id !== user._id)
+    throw new Error("Imported purchase payer must be the current account");
+  return sources;
+}
+
 const expenseMutationDefinition = {
   args: expenseArgsValidator,
   handler: async (ctx: MutationCtx, args: Infer<typeof expenseArgsValidator>) => {
@@ -539,6 +629,8 @@ const expenseMutationDefinition = {
     assertExpectedActor(user, args);
     await assertFinancialContract(ctx, user, args.financial_contract_version);
     assertExpenseArgumentBounds(args);
+    const sources = await reviewedPurchaseSources(ctx, user, args);
+    if (sources[0]?.expense_ref) return sources[0].expense_ref;
     await checkRateLimit(ctx, identity.subject, "expenses:create", 10);
     const notesWereProvided = args.notes !== undefined;
     const trimmedNotes = args.notes?.trim();
@@ -551,6 +643,8 @@ const expenseMutationDefinition = {
       .query("expenses")
       .withIndex("by_client_id", (q) => q.eq("id", args.id))
       .unique();
+
+    if (sources.length && existing) throw new Error("Expense already exists; use a new expense ID");
 
     if (existing) {
       if (
@@ -1350,6 +1444,12 @@ const expenseMutationDefinition = {
     const result = await applyExpenseWriteBatch(ctx, [
       { kind: "insert", expense: expenseInsert, viewerAccountIds }
     ]);
+    for (const source of sources)
+      await ctx.db.patch(source._id, {
+        expense_ref: result.operations[0].expenseId,
+        review_status: "converted",
+        updated_at: Date.now()
+      });
     return result.operations[0].expenseId;
   }
 };
@@ -1936,6 +2036,8 @@ async function processClearAllExpenseStep(
   user: Doc<"accounts">,
   cutoff: number
 ): Promise<ClearAllProgress> {
+  const purchasesProcessed = await cleanupPurchasesPage(ctx, user._id, cutoff);
+  if (purchasesProcessed) return { inProgress: true, processed: purchasesProcessed, cutoff };
   const ownedExpense = await ctx.db
     .query("expenses")
     .withIndex("by_owner_id", (q: any) => q.eq("owner_id", user._id))

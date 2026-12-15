@@ -37,7 +37,7 @@ struct PurchaseSplitRequest: Sendable {
 
     var payerGuidance: String {
         if expensePayerID == nil {
-            return "Check who paid in Add Expense, then describe each person’s share."
+            return "Imported purchases use you as the payer. If someone else paid, choose them in Add Expense and enter the total there."
         }
         return "Check who paid above. For your part of the bill, try “My share is…”"
     }

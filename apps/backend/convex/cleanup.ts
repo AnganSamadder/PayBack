@@ -1,4 +1,5 @@
 import { resolveRestrictedHistoryStewardCandidates } from "./restoredHistory";
+import { cleanupPurchasesPage } from "./purchases";
 import { assertMemberReferencesReady, expenseReferenceMemberIds } from "./memberReferences";
 import {
   assertFinancialContract,
@@ -2902,6 +2903,14 @@ async function advanceSelfDeletion(
       return await finishOrContinueSelfDeletionBatch(ctx, progress, rows.length, "finalize");
     }
     case "finalize": {
+      const purchasesProcessed = await cleanupPurchasesPage(ctx, account._id);
+      if (purchasesProcessed)
+        return await updateSelfDeletionProgress(
+          ctx,
+          progress,
+          { phase: "finalize" },
+          purchasesProcessed
+        );
       if (!(await cleanupAccountGroupHistoryPage(ctx, account._id)))
         return await updateSelfDeletionProgress(ctx, progress, { phase: "finalize" }, 1);
       // Account deletion already fences these workers. Drain private work items and explicit

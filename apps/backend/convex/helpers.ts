@@ -1,4 +1,5 @@
 import { resolveRestoredHistoryAccess } from "./restoredHistory";
+import { acceptanceExpired } from "./authEnvironment";
 import { MeasuredBudgetError } from "./restoreContracts";
 import {
   assertFinancialContract,
@@ -24,6 +25,7 @@ import {
 } from "./expenseWrites";
 
 export async function resolveAuthenticatedAccount(ctx: QueryCtx | MutationCtx) {
+  if (acceptanceExpired()) throw new Error("The purchase acceptance deployment has expired");
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) {
     throw new Error("Unauthenticated");

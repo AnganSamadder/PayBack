@@ -56,7 +56,10 @@ struct PurchaseConfirmationView: View {
 
                     if !bill.items.isEmpty { breakdown }
 
-                    Label("Only the title, date, total and split are shared. PayBack won’t save the receipt or item breakdown.", systemImage: "lock")
+                    Label(bill.isImported
+                        ? "Only the title, date, total and split are shared. The original purchase stays in your private inbox."
+                        : "Only the title, date, total and split are shared. PayBack won’t save the receipt or item breakdown.",
+                        systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .padding(18)
@@ -97,7 +100,7 @@ struct PurchaseConfirmationView: View {
     private var breakdown: some View {
         VStack(alignment: .leading, spacing: 14) {
             textSize.purchaseRow {
-                Text("Receipt").font(.headline)
+                Text(bill.isCombined ? "Purchases" : "Receipt").font(.headline)
                 if !textSize.isAccessibilitySize { Spacer() }
                 Button("Assign items") { onRefine(.items) }.font(.subheadline.weight(.medium))
             }
