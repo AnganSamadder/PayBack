@@ -49,19 +49,19 @@ final class AppStoreBalanceTests: XCTestCase {
 
     // MARK: - Net Balance (Single Group) Tests
 
-    func testFriendPayerWithoutOwnSplitCountsAgainstExistingCredit() throws {
+    func testFriendPayerWithoutOwnSplitCountsAgainstExistingCredit() async throws {
         let friend = GroupMember(name: "Friend")
         let cards = Expense(
             groupId: UUID(), description: "Cards", totalAmount: 15,
             paidByMemberId: friend.id, involvedMemberIds: [sut.currentUser.id],
             splits: [ExpenseSplit(memberId: sut.currentUser.id, amount: 15)],
-            contextKind: .direct
+            contextKind: .direct, currencyCode: nil
         )
         let dinner = Expense(
             groupId: UUID(), description: "Dinner", totalAmount: 40.88,
             paidByMemberId: sut.currentUser.id, involvedMemberIds: [sut.currentUser.id, friend.id],
             splits: [ExpenseSplit(memberId: friend.id, amount: 40.88)],
-            contextKind: .groupedIndividual
+            contextKind: .groupedIndividual, currencyCode: nil
         )
         // Exercise already-saved records without rewriting their selected split participants.
         let data = try JSONEncoder().encode([cards, dinner])
@@ -72,9 +72,14 @@ final class AppStoreBalanceTests: XCTestCase {
         XCTAssertEqual(sut.overallNetBalance(), 25.88, accuracy: 0.001)
         XCTAssertEqual(sut.expenses.first?.involvedMemberIds, [sut.currentUser.id])
 
-        sut.expenses[0].splits[0].isSettled = true
+        try await sut.settleExpenseForCurrentUser(cards)
         XCTAssertEqual(sut.netBalance(forFriend: friend), 40.88, accuracy: 0.001)
         XCTAssertEqual(sut.expenses(forFriend: friend).count, 2)
+        let settled = try XCTUnwrap(sut.expenses.first { $0.id == cards.id })
+        XCTAssertTrue(settled.isSettled)
+        try await sut.unsettleExpenseForCurrentUser(settled)
+        XCTAssertEqual(sut.netBalance(forFriend: friend), 25.88, accuracy: 0.001)
+        XCTAssertEqual(sut.expenses.first { $0.id == cards.id }, cards)
     }
 
     func testDirectSaveSendsBothIdentitiesAndReusesLedgerWhenPayerTakesNoShare() async throws {
@@ -109,7 +114,68 @@ final class AppStoreBalanceTests: XCTestCase {
         XCTAssertEqual(saved.count, 2)
         XCTAssertEqual(Set(saved.map(\.groupId)).count, 1)
         XCTAssertEqual(sut.expenses(forFriend: friend).count, 2)
-        XCTAssertEqual(sut.netBalance(forFriend: friend), 25.88, accuracy: 0.001)
+        XCTAssertEqual(sut.balanceByCurrency(forFriend: friend), ["USD": 25.88])
+    }
+
+    func testExplicitZeroPayerShareDoesNotLeaveARepaidExpensePartiallySettled() async throws {
+        let me = sut.currentUser
+        let friend = GroupMember(name: "Alex")
+        sut.session = UserSession(account: UserAccount(
+            id: "owner", email: "owner@example.com", displayName: me.name, linkedMemberId: me.id
+        ))
+        sut.friends = [AccountFriend(memberId: friend.id, name: friend.name, status: "manual")]
+        let ledger = sut.directExpenseTarget(for: friend)
+        // Keep both people selected and allocate 100% to me instead of deselecting the payer.
+        let amounts = try ExpenseMoneyLogic.allocate(total: 15, weights: [me.id: 100, friend.id: 0])
+        let splits = try ledger.members.map { member in
+            ExpenseSplit(memberId: member.id, amount: try XCTUnwrap(amounts[member.id]))
+        }
+        let selection = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+            group: ledger, participants: ledger.members, splits: splits, payerId: friend.id
+        ))
+        let expense = Expense(
+            groupId: ledger.id, description: "Coffee", totalAmount: 15, paidByMemberId: friend.id,
+            involvedMemberIds: selection.members.map(\.id), splits: selection.splits, contextKind: .direct
+        )
+        try await sut.addExpenseAndSync(expense, directExpenseLedger: ledger)
+        XCTAssertEqual(sut.balanceByCurrency(forFriend: friend), ["USD": -15])
+        XCTAssertFalse(sut.hasSettledDebtor(in: expense))
+
+        try await sut.settleExpenseForCurrentUser(expense)
+        sut.expenses = try await mockExpenseCloudService.fetchExpenses()
+        let repaid = try XCTUnwrap(sut.expenses(forFriend: friend).first)
+        XCTAssertTrue(repaid.isSettled)
+        XCTAssertEqual(sut.balanceByCurrency(forFriend: friend), ["USD": 0])
+
+        try await sut.unsettleExpenseForCurrentUser(repaid)
+        sut.expenses = try await mockExpenseCloudService.fetchExpenses()
+        let reopened = try XCTUnwrap(sut.expenses(forFriend: friend).first)
+        XCTAssertFalse(reopened.isSettled)
+        XCTAssertFalse(sut.hasSettledDebtor(in: reopened))
+        XCTAssertEqual(reopened.splits, selection.splits)
+        XCTAssertEqual(sut.balanceByCurrency(forFriend: friend), ["USD": -15])
+    }
+
+    func testDirectReceiptIgnoresOnlyThePayersOpenZeroShare() {
+        let payer = UUID()
+        let payerAlias = UUID()
+        let me = sut.currentUser.id
+        var expense = Expense(
+            groupId: UUID(), description: "Coffee", totalAmount: 15,
+            paidByMemberId: payer, involvedMemberIds: [payerAlias, me],
+            splits: [
+                ExpenseSplit(memberId: payerAlias, amount: 0),
+                ExpenseSplit(memberId: me, amount: 10, isSettled: true),
+                ExpenseSplit(memberId: me, amount: 5)
+            ],
+            contextKind: .direct, financialIdentityMap: [payerAlias: payer]
+        )
+        XCTAssertFalse(sut.isSettledForDisplay(expense), "A second debt is still open")
+        expense.splits[2].isSettled = true
+        XCTAssertTrue(sut.isSettledForDisplay(expense))
+        XCTAssertFalse(expense.isSettled)
+        expense.contextKind = .group
+        XCTAssertFalse(sut.isSettledForDisplay(expense), "Group settlement rules are unchanged")
     }
 
     func testHistoryIgnoresSettledPayerAliasUntilADebtorPays() {

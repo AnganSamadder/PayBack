@@ -3725,6 +3725,16 @@ func completeAuthentication(id: String, email: String, name: String?) {
         }
     }
 
+    func isSettledForDisplay(_ expense: Expense) -> Bool {
+        if expense.isSettled { return true }
+        // Older direct expenses can still have an open $0 payer row after repayment.
+        // Keep the saved flags intact and require every actual debt to be settled.
+        guard isDirectExpense(expense), hasSettledDebtor(in: expense) else { return false }
+        return expense.splits.allSatisfy {
+            $0.isSettled || ($0.amount == 0 && areSamePerson($0.memberId, expense.paidByMemberId, in: expense))
+        }
+    }
+
     func expensesInvolvingCurrentUser() -> [Expense] {
         return expenses
             .filter { expense in

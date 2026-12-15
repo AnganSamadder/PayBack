@@ -59,6 +59,36 @@ final class LegacyMoneyScreenTests: XCTestCase {
         XCTAssertTrue(detailText.contains("25.88"), detailText)
     }
 
+    func testRepaidDirectExpenseDoesNotAskPayerToCollectAgainForAnOldZeroShare() async throws {
+        let store = makeStore()
+        let me = store.currentUser
+        let friend = GroupMember(name: "Alex")
+        let ledger = SpendingGroup(name: "Alex", members: [me, friend], isDirect: true)
+        store.groups = [ledger]
+        // An older client left the payer's explicit $0 row open after the debtor paid.
+        let expense = Expense(
+            groupId: ledger.id, description: "Coffee", totalAmount: 15, paidByMemberId: me.id,
+            involvedMemberIds: [me.id, friend.id],
+            splits: [
+                ExpenseSplit(memberId: me.id, amount: 0),
+                ExpenseSplit(memberId: friend.id, amount: 15, isSettled: true)
+            ],
+            contextKind: .direct
+        )
+        store.expenses = [expense]
+        let (window, previousWindow) = try makeWindow()
+        defer { window.isHidden = true; previousWindow?.makeKey() }
+        let view = ExpenseDetailView(expense: expense).environmentObject(store)
+        let text = try await render(view, in: window, name: "Repaid direct expense")
+        XCTAssertTrue(text.contains("Alex repaid"), text)
+        XCTAssertFalse(text.contains("Alex owes"), text)
+        XCTAssertTrue(text.contains("15.00"), text)
+        XCTAssertTrue(text.contains("Expense Settled"), text)
+        XCTAssertFalse(text.contains("Settle Expense"), text)
+        XCTAssertTrue(text.contains("Unsettle"), text)
+        XCTAssertEqual(store.expenses, [expense], "Reading the receipt must preserve the saved rows")
+    }
+
     /// Ordinary model fixtures default to USD. Use the pre-currency shape to test upgrades.
     func testLegacyFriendsAndDashboardKeepCompactBalances() async throws {
         let store = makeStore()

@@ -345,6 +345,17 @@ final class UIViewsMinimalTests: XCTestCase {
                 group: ledger, participants: selection.members, splits: selection.splits, payerId: payer.id
             ))
             XCTAssertEqual(unchanged.splits, selection.splits)
+
+            var manual = selection.splits
+            manual[1].isSettled = false
+            let explicitZero = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+                group: ledger, participants: selection.members, splits: manual, payerId: payer.id
+            ))
+            XCTAssertEqual(explicitZero.splits, selection.splits, "Keep the original row IDs and debt")
+            let group = SpendingGroup(name: "Trip", members: [me, friend])
+            XCTAssertEqual(AddExpenseFlowLogic.saveSelection(
+                group: group, participants: selection.members, splits: manual, payerId: payer.id
+            )?.splits, manual)
         }
     }
 

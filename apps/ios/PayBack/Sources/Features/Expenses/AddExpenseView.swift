@@ -1138,7 +1138,15 @@ enum AddExpenseFlowLogic {
     static func saveSelection(
         group: SpendingGroup, participants: [GroupMember], splits: [ExpenseSplit], payerId: UUID
     ) -> (members: [GroupMember], splits: [ExpenseSplit])? {
-        if participants.contains(where: { $0.id == payerId }) { return (participants, splits) }
+        if participants.contains(where: { $0.id == payerId }) {
+            // A 0% allocation and deselecting the payer represent the same debt.
+            var selected = splits
+            if group.isDirect == true,
+               let index = selected.firstIndex(where: { $0.memberId == payerId && $0.amount == 0 }) {
+                selected[index].isSettled = true
+            }
+            return (participants, selected)
+        }
         guard group.isDirect == true, group.members.count == 2, participants.count == 1,
               let payer = group.members.first(where: { $0.id == payerId }),
               group.members.contains(where: { $0.id == participants[0].id }) else { return nil }

@@ -623,7 +623,7 @@ struct DashboardView: View {
 
                 ForEach(Array(sortedExpenses.enumerated()), id: \.element.id) { index, expense in
                     Button(action: { onExpenseTap(expense) }) {
-                        ActivityRow(expense: expense)
+                        ActivityRow(expense: expense, isSettled: store.isSettledForDisplay(expense))
                     }
                     .buttonStyle(.plain)
 
@@ -786,18 +786,19 @@ struct CompactGroupCard: View {
 
 struct ActivityRow: View {
     let expense: Expense
+    let isSettled: Bool
 
     var body: some View {
         HStack(spacing: 16) {
             GroupIcon(name: expense.description)
                 .frame(width: 44, height: 44)
-                .opacity(expense.isSettled ? 0.6 : 1.0)
+                .opacity(isSettled ? 0.6 : 1.0)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(expense.description)
                     .font(.system(.body, design: .rounded, weight: .medium))
-                    .foregroundStyle(expense.isSettled ? .secondary : .primary)
-                    .strikethrough(expense.isSettled)
+                    .foregroundStyle(isSettled ? .secondary : .primary)
+                    .strikethrough(isSettled)
 
                 Text(expense.date.formatted(date: .abbreviated, time: .omitted))
                     .font(.caption)
@@ -811,9 +812,9 @@ struct ActivityRow: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .font(.system(.callout, design: .rounded, weight: .semibold))
-                    .foregroundStyle(expense.isSettled ? .secondary : .primary)
+                    .foregroundStyle(isSettled ? .secondary : .primary)
 
-                if expense.isSettled {
+                if isSettled {
                     Text("Settled")
                         .font(.caption2)
                         .foregroundStyle(.green)
@@ -842,21 +843,22 @@ struct HistoryView: View {
         } else {
             List {
                 ForEach(userExpenses) { e in
+                    let isSettled = store.isSettledForDisplay(e)
                     Button(action: { onExpenseTap(e) }) {
                         HStack(spacing: 12) {
                             GroupIcon(name: e.description)
-                                .opacity(e.isSettled ? 0.6 : 1.0)
+                                .opacity(isSettled ? 0.6 : 1.0)
                                 .frame(width: 40, height: 40)
 
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
                                     Text(e.description)
                                         .font(.headline)
-                                        .foregroundStyle(e.isSettled ? .secondary : .primary)
+                                        .foregroundStyle(isSettled ? .secondary : .primary)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.9)
 
-                                    if e.isSettled {
+                                    if isSettled {
                                         Image(systemName: "checkmark.circle.fill")
                                             .foregroundStyle(.green)
                                             .font(.caption)
@@ -876,7 +878,7 @@ struct HistoryView: View {
 
                             Text(ExpenseMoneyText.format(e.totalAmount, currencyCode: e.currencyCode))
                                 .font(.headline)
-                                .foregroundStyle(e.isSettled ? .secondary : .primary)
+                                .foregroundStyle(isSettled ? .secondary : .primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
