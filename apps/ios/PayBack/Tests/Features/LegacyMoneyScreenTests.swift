@@ -57,6 +57,23 @@ final class LegacyMoneyScreenTests: XCTestCase {
         let detailText = try await render(detail, in: window, name: "Friend balance after Coffee")
         XCTAssertTrue(detailText.contains("You get"), detailText)
         XCTAssertTrue(detailText.contains("25.88"), detailText)
+
+        // Converting the backing group does not convert earlier direct purchases.
+        var trip = ledger
+        trip.isDirect = false
+        trip.name = "Trip"
+        store.groups = [trip]
+        store.expenses.append(Expense(
+            groupId: trip.id, description: "Parking", totalAmount: 8, paidByMemberId: friend.id,
+            involvedMemberIds: [me.id], splits: [ExpenseSplit(memberId: me.id, amount: 8)],
+            contextKind: .group
+        ))
+        XCTAssertEqual(store.expenses(forFriend: friend).map(\.description).sorted(), ["Coffee", "Dinner"])
+        let groups = GroupExpensesView(friend: friend, onExpenseTap: { _ in }).environmentObject(store)
+        let groupText = try await render(groups, in: window, name: "Group history after conversion")
+        XCTAssertTrue(groupText.contains("Parking"), groupText)
+        XCTAssertFalse(groupText.contains("Coffee"), groupText)
+        XCTAssertFalse(groupText.contains("Dinner"), groupText)
     }
 
     func testRepaidDirectExpenseDoesNotAskPayerToCollectAgainForAnOldZeroShare() async throws {

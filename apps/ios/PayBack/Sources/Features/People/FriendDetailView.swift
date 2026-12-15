@@ -1082,10 +1082,11 @@ struct GroupExpensesView: View {
                 continue
             }
 
-            // Group member labels do not determine the identities on a historical expense.
+            // A converted group can still contain older direct expenses.
             let expenses = store.expenses(in: group.id)
                 .filter { expense in
-                    FriendExpenseIdentity(store: store, expense: expense, friend: friend).involvesFriend
+                    store.isGroupExpense(expense) &&
+                        FriendExpenseIdentity(store: store, expense: expense, friend: friend).involvesFriend
                 }
 
             if !expenses.isEmpty {
