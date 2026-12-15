@@ -24,6 +24,13 @@ final class SmartIconTests: XCTestCase {
         XCTAssertEqual(icon.systemName, "car.fill")
     }
 
+    func test_icon_uberEatsPurchaseShowsFoodInsteadOfARide() {
+        for title in ["Uber Eats", "UBEREATS", "UBER *EATS"] {
+            XCTAssertEqual(SmartIcon.icon(for: title).systemName, "fork.knife", title)
+        }
+        XCTAssertEqual(SmartIcon.icon(for: "UBER *TRIP").systemName, "car.fill")
+    }
+
     func test_icon_lyft_returnsCarIcon() {
         // Act
         let icon = SmartIcon.icon(for: "Lyft to airport")

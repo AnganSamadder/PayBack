@@ -8,6 +8,9 @@ struct SmartIcon {
     static func icon(for text: String) -> SmartIcon {
         let lower = text.lowercased()
         func make(_ name: String, bg: Color, fg: Color = .white) -> SmartIcon { SmartIcon(systemName: name, background: bg, foreground: fg) }
+        if lower.contains("uber"), lower.range(of: #"\buber[\s*]*eats\b"#, options: .regularExpression) != nil {
+            return make("fork.knife", bg: .orange)
+        }
         if lower.contains("uber") || lower.contains("lyft") || lower.contains("taxi") {
             return make("car.fill", bg: .purple)
         }

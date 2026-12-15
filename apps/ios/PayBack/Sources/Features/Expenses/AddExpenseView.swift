@@ -60,6 +60,28 @@ private enum AddExpenseAlert: Identifiable {
     }
 }
 
+/// A retry must use the same expense and split IDs, including a synthesized zero-share payer.
+struct ExpenseSaveIdentity {
+    let id = UUID()
+    private let splitIDs: [UUID: UUID]
+
+    init(members: [GroupMember]) {
+        splitIDs = Dictionary(members.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func rows(for selection: [ExpenseSplit], payerID: UUID) -> [ExpenseSplit]? {
+        guard selection.contains(where: { $0.memberId == payerID }) else { return nil }
+        var rows: [ExpenseSplit] = []
+        for split in selection {
+            guard let id = splitIDs[split.memberId] else { return nil }
+            // Settlement acts on debtors only. The payer has already paid their own share.
+            rows.append(ExpenseSplit(id: id, memberId: split.memberId, amount: split.amount,
+                                     isSettled: split.memberId == payerID || split.isSettled))
+        }
+        return rows
+    }
+}
+
 struct AddExpenseView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
@@ -67,6 +89,9 @@ struct AddExpenseView: View {
 
     let group: SpendingGroup
     let onClose: (() -> Void)?
+    let onSaved: ((UUID) -> Void)?
+    let purchaseDraft: PurchaseExpenseDraft?
+    let onRefine: ((PurchaseEntryMode?, String) -> Void)?
     @State private var descriptionText: String = ""
     @State private var amountText: String = ""
     @State private var currency: String = "USD"
@@ -95,41 +120,56 @@ struct AddExpenseView: View {
     @State private var activeAlert: AddExpenseAlert?
     @State private var showSwipeSaveConfirmOverlay: Bool = false
     @State private var isSaving: Bool = false
+    @State private var assistant: ExpenseSplitContext?
+    @State private var assistedSplit: ExpenseSplitReview?
+    @State private var amountFocused = false
+    @State private var needsScrolling = false
+    @State private var initialKind: ExpenseContextKind?
 
     @State private var dragOffset: CGFloat = 0
     @State private var maxUpwardTravelDuringSwipe: CGFloat = 0
     @State private var hasResolvedInitialPayer = false
 
-    init(group: SpendingGroup, onClose: (() -> Void)? = nil) {
+    init(group: SpendingGroup, purchaseDraft: PurchaseExpenseDraft? = nil, saveIdentity: ExpenseSaveIdentity? = nil,
+         onRefine: ((PurchaseEntryMode?, String) -> Void)? = nil, onClose: (() -> Void)? = nil, onSaved: ((UUID) -> Void)? = nil) {
         let authoringGroup = ExpenseAuthoringGroupProjection.draft(from: group)
         self.group = authoringGroup
+        _saveIdentity = State(initialValue: saveIdentity ?? ExpenseSaveIdentity(members: authoringGroup.members))
         self.onClose = onClose
-        _payerId = State(initialValue: nil)
-        _involvedIds = State(initialValue: Set(authoringGroup.members.map(\.id)))
+        self.onSaved = onSaved
+        self.purchaseDraft = purchaseDraft
+        self.onRefine = onRefine
+        _descriptionText = State(initialValue: purchaseDraft?.description ?? "")
+        _amountText = State(initialValue: purchaseDraft.map { String(format: "%.2f", $0.amount) } ?? "")
+        _date = State(initialValue: purchaseDraft?.date ?? Date())
+        _payerId = State(initialValue: purchaseDraft?.payerID)
+        _involvedIds = State(initialValue: purchaseDraft.map { Set($0.amounts.keys) } ?? Set(authoringGroup.members.map(\.id)))
+        _manualAmounts = State(initialValue: purchaseDraft?.amounts ?? [:])
+        _mode = State(initialValue: purchaseDraft == nil ? .equal : .manual)
+        _hasResolvedInitialPayer = State(initialValue: purchaseDraft != nil)
     }
 
     var totalAmount: Double { Double(amountText) ?? 0 }
 
     var body: some View {
-        GeometryReader { geometry in
-            mainContent(geometry: geometry)
-                .overlay(alignment: .bottom) {
-                    if showSwipeSaveConfirmOverlay {
-                        swipeSaveConfirmOverlay
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                            .zIndex(20)
+        Group {
+            if let draft = purchaseDraft {
+                PurchaseConfirmationView(draft: draft, group: group, title: $descriptionText, saving: isSaving,
+                    validation: saveValidationMessage, onRefine: { mode in
+                        onRefine?(mode, descriptionText)
+                        close()
+                    }, onSave: saveTapped)
+            } else {
+                manualExpensePanel
+                    .disabled(isSaving)
+                    .overlay {
+                        if isSaving {
+                            ProgressView("Saving…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        }
                     }
-                }
-                // Keep swipe-to-save active on the panel itself without letting the drag
-                // recognizer compete with buttons and text fields like the top-bar Save action.
-                .simultaneousGesture(dragGesture, including: .gesture)
-                .offset(y: dragOffset)
-                .ignoresSafeArea()
-                .compositingGroup()
-                .onAppear {
-                    resolveInitialPayerIfNeeded()
-                }
+            }
         }
+        .interactiveDismissDisabled(isSaving)
         .alert(
             activeAlert?.title ?? "",
             isPresented: Binding(
@@ -154,11 +194,108 @@ struct AddExpenseView: View {
         }
     }
 
+    private var manualExpensePanel: some View {
+        VStack(spacing: 0) {
+            topBar
+            GeometryReader { space in
+                ScrollView {
+                    mainExpenseContent.frame(minHeight: space.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height > geometry.containerSize.height + 1
+                } action: { _, overflows in
+                    needsScrolling = overflows
+                }
+            }
+        }
+        // The same panel opens from the tab bar or inside a sheet. Only its
+        // background extends behind the status bar and the keyboard.
+        .background { AppTheme.addExpenseBackground.ignoresSafeArea() }
+        .overlay(alignment: .bottom) {
+            if showSwipeSaveConfirmOverlay {
+                swipeSaveConfirmOverlay
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .zIndex(20)
+            }
+        }
+        // A scroll to a field must never count as a swipe to save.
+        .simultaneousGesture(dragGesture, including: isSaving || needsScrolling || showSubexpenses ? .none : .gesture)
+        .offset(y: dragOffset)
+        .compositingGroup()
+        .onAppear {
+            if initialKind == nil { initialKind = expenseContextKind }
+            resolveInitialPayerIfNeeded()
+        }
+        .sheet(item: $assistant) { context in
+            ExpenseSplitSheet(context: context, members: group.members, title: descriptionText,
+                              review: assistedSplit) { split in
+                guard assistant?.id == context.id, audienceIsCurrent, context.payerID == payerId,
+                      context.people == split.context.people,
+                      split.context.totalMinor == ExpenseMoneyLogic.cents(totalAmount) else {
+                    activeAlert = .cannotSave(message: "The expense changed. Check the people and total again.")
+                    return
+                }
+                payerId = split.context.payerID
+                mode = .manual
+                adjustments = [:]
+                manualAmounts = split.amounts
+                involvedIds = Set(split.amounts.keys)
+                assistedSplit = split
+            }
+        }
+        .onChange(of: keepsReviewedShares) { _, matches in
+            if !matches { assistedSplit = nil }
+        }
+        .onChange(of: store.session?.account.id) { _, _ in assistant = nil; close() }
+        .onChange(of: store.dataEpoch) { _, _ in assistant = nil; close() }
+    }
+
+    private var keepsReviewedShares: Bool {
+        guard let assistedSplit else { return false }
+        return mode == .manual && manualAmounts == assistedSplit.amounts
+            && involvedIds == Set(assistedSplit.amounts.keys) && adjustments.values.allSatisfy { $0 == 0 }
+    }
+
+    private var audienceIsCurrent: Bool {
+        !store.isClearingAllData && store.purchaseAudienceIsCurrent(group, individuallySelected: initialKind == .groupedIndividual)
+    }
+
+    private var splitWarning: String? {
+        guard let assistedSplit else { return nil }
+        guard audienceIsCurrent else { return "The people changed. Close this expense and choose them again." }
+        return assistedSplit.validation(total: totalAmount, payerID: payerId)
+    }
+
+    private func openAssistant() {
+        guard !isSaving else { return }
+        if totalAmount == 0 && !showSubexpenses {
+            amountFocused = true
+            return
+        }
+        amountFocused = false
+        guard audienceIsCurrent else {
+            activeAlert = .cannotSave(message: "Check that everyone is still in this group or in your friends list.")
+            return
+        }
+        // Keep the original selection for corrections, even when someone owed zero.
+        let people = assistedSplit?.context.people ?? participants.map { member in
+            let me = member.id == resolvedCurrentUserMemberId
+            return PurchaseSplitRequest.Person(id: member.id, name: me ? "You" : member.name, isMe: me)
+        }
+        do {
+            assistant = try ExpenseSplitContext(total: totalAmount, payerID: payerId, people: people,
+                                                kind: expenseContextKind)
+        } catch { activeAlert = .cannotSave(message: PurchaseFlowError.message(for: error)) }
+    }
+
     private var participants: [GroupMember] {
         group.members.filter { involvedIds.contains($0.id) }
     }
 
     private var expenseContextKind: ExpenseContextKind {
+        if let initialKind { return initialKind }
         if store.group(by: group.id) == nil, group.isDirect != true {
             return .groupedIndividual
         }
@@ -202,7 +339,13 @@ struct AddExpenseView: View {
     }
 
     private var splitAllocation: Result<[UUID: Double], Error> {
-        Result {
+        // Already validated in integer cents. Never rescale exact reviewed shares as weights.
+        if let purchaseDraft { return .success(purchaseDraft.amounts) }
+        if let assistedSplit, keepsReviewedShares {
+            if let splitWarning { return .failure(PurchaseFlowError.actionable(splitWarning)) }
+            return .success(assistedSplit.amounts)
+        }
+        return Result {
             guard Set(participants.map(\.id)).count == participants.count else { throw ExpenseMoneyLogic.AllocationError.invalidWeights }
             let weights = Dictionary(uniqueKeysWithValues: participants.map { member in
                 let value: Double
@@ -227,6 +370,7 @@ struct AddExpenseView: View {
         return participants.map { ExpenseSplit(memberId: $0.id, amount: amounts[$0.id, default: 0]) }
     }
 
+    @State private var saveIdentity: ExpenseSaveIdentity
     @State private var skipDupeCheck: Bool = false
 
     private var canSaveExpense: Bool {
@@ -240,6 +384,12 @@ struct AddExpenseView: View {
 
     private var saveValidationMessage: String? {
         guard let payerId else { return "Choose who paid for this expense." }
+        if let purchaseDraft {
+            guard store.purchaseAudienceIsCurrent(group) else { return "The people changed. Go back and choose them again." }
+            guard !store.isClearingAllData else { return "Wait for your account to finish updating." }
+            guard totalAmount == purchaseDraft.amount else { return "Check the receipt total again." }
+            guard payerId == purchaseDraft.payerID else { return "Review who paid again." }
+        }
         let splits = computedSplits()
         guard AddExpenseFlowLogic.saveSelection(
             group: group, participants: participants, splits: splits, payerId: payerId
@@ -257,7 +407,10 @@ struct AddExpenseView: View {
     }
 
     private func saveTapped() {
-        Task {
+        guard !isSaving, assistant == nil else { return }
+        isSaving = true
+        Task { @MainActor in
+            defer { isSaving = false }
             await save()
         }
     }
@@ -273,7 +426,7 @@ struct AddExpenseView: View {
         // DEDUPLICATION: Check for exact/similar duplicates unless skipped
         if !skipDupeCheck {
             let existing = store.expenses.first { e in
-                e.groupId == group.id &&
+                e.id != saveIdentity.id && e.groupId == group.id &&
                 e.currencyCode == "USD" &&
                 e.description.localizedCaseInsensitiveCompare(descriptionText) == .orderedSame &&
                 abs(e.totalAmount - totalAmount) < 0.01 &&
@@ -289,14 +442,19 @@ struct AddExpenseView: View {
         guard let payerId, let selection = AddExpenseFlowLogic.saveSelection(
             group: group, participants: participants, splits: computedSplits(), payerId: payerId
         ) else { return }
+        guard let rows = saveIdentity.rows(for: selection.splits, payerID: payerId) else {
+            activeAlert = .cannotSave(message: "The people changed. Close the expense and choose them again.")
+            return
+        }
         let expense = Expense(
+            id: saveIdentity.id,
             groupId: group.id,
             description: descriptionText,
             date: date,
             totalAmount: Double(ExpenseMoneyLogic.cents(totalAmount) ?? 0) / 100,
             paidByMemberId: payerId,
             involvedMemberIds: selection.members.map(\.id),
-            splits: selection.splits,
+            splits: rows,
             contextKind: expenseContextKind,
             participantNames: Dictionary(uniqueKeysWithValues: selection.members.map { ($0.id, $0.name) }),
             // Filter out zero-amount subexpenses; a single item is semantically a plain expense
@@ -305,17 +463,21 @@ struct AddExpenseView: View {
             currencyCode: "USD"
         )
 
-        isSaving = true
-        defer { isSaving = false }
-
+        let savingAccountID = store.session?.account.id
+        let savingEpoch = store.dataEpoch
         do {
             try await store.addExpenseAndSync(
                 expense,
                 directExpenseLedger: expenseContextKind == .direct ? group : nil
             )
+            guard store.session?.account.id == savingAccountID, store.dataEpoch == savingEpoch,
+                  !Task.isCancelled else { return }
             Haptics.notify(.success)
+            onSaved?(expense.id)
             close()
         } catch {
+            guard store.session?.account.id == savingAccountID, store.dataEpoch == savingEpoch,
+                  !Task.isCancelled, !(error is CancellationError) else { return }
             Haptics.notify(.error)
             activeAlert = .cannotSave(message: AddExpenseFlowLogic.saveFailureMessage(for: error))
         }
@@ -327,21 +489,6 @@ struct AddExpenseView: View {
 
     // MARK: - View Components
 
-    private func mainContent(geometry: GeometryProxy) -> some View {
-        expensePanel(geometry: geometry)
-    }
-
-    private func expensePanel(geometry: GeometryProxy) -> some View {
-        VStack {
-            topBar
-            mainExpenseContent
-            Spacer()
-        }
-        .frame(width: geometry.size.width, height: geometry.size.height)
-        .background(AppTheme.addExpenseBackground)
-        .cornerRadius(AppMetrics.deviceCornerRadius(for: geometry.safeAreaInsets.top))
-    }
-
     private var topBar: some View {
         HStack {
             Button(action: { close() }) {
@@ -350,8 +497,15 @@ struct AddExpenseView: View {
                     .foregroundStyle(.primary)
                     .frame(width: 36, height: 36)
                     .background(.ultraThinMaterial, in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Cancel")
+            Spacer()
+            Text("Add Expense")
+                .font(.title2.bold())
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button(action: { saveTapped() }) {
                 Image(systemName: "checkmark")
@@ -359,6 +513,7 @@ struct AddExpenseView: View {
                     .foregroundStyle(.primary)
                     .frame(width: 36, height: 36)
                     .background(.ultraThinMaterial, in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Save")
             .disabled(isSaving)
@@ -366,24 +521,20 @@ struct AddExpenseView: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal)
-        .padding(.top, 60) // Status bar area
-        .padding(.bottom, 20)
+        .padding(.vertical, 8)
     }
 
     private var mainExpenseContent: some View {
         VStack(spacing: AppMetrics.AddExpense.verticalStackSpacing) {
             Spacer()
 
-            Text("Add Expense")
-                .font(.system(size: AppMetrics.headerTitleFontSize, weight: .bold))
-                .foregroundStyle(AppTheme.addExpenseTextColor)
-
             CenterEntryBubble(
                 descriptionText: $descriptionText,
                 amountText: $amountText,
                 currency: $currency,
                 subexpenses: $subexpenses,
-                showSubexpenses: $showSubexpenses
+                showSubexpenses: $showSubexpenses,
+                amountFocused: $amountFocused
             )
             .frame(maxWidth: AppMetrics.AddExpense.contentMaxWidth)
 
@@ -402,7 +553,10 @@ struct AddExpenseView: View {
                 itemizedTax: $itemizedTax,
                 itemizedTip: $itemizedTip,
                 autoDistributeTaxTip: $autoDistributeTaxTip,
-                totalAmount: totalAmount
+                totalAmount: totalAmount,
+                review: assistedSplit,
+                warning: splitWarning,
+                onAssist: openAssistant
             )
             .frame(maxWidth: AppMetrics.AddExpense.contentMaxWidth)
 
@@ -428,6 +582,7 @@ struct AddExpenseView: View {
     private var swipeSaveThreshold: CGFloat { 28 }
 
     private func triggerSwipeSaveAction() {
+        guard !isSaving, assistant == nil else { return }
         let behavior = AddExpenseFlowLogic.swipeUpBehavior(
             canSave: canSaveExpense,
             confirmPromptEnabled: confirmPromptOnSwipeUpAddExpense
@@ -627,6 +782,7 @@ private struct CenterEntryBubble: View {
     @Binding var currency: String
     @Binding var subexpenses: [Subexpense]
     @Binding var showSubexpenses: Bool
+    @Binding var amountFocused: Bool
 
     @State private var focusedSubexpenseId: UUID?
     @FocusState private var isDescriptionFocused: Bool
@@ -651,12 +807,14 @@ private struct CenterEntryBubble: View {
                 TextField("Description", text: $descriptionText)
                     .multilineTextAlignment(.center)
                     .font(.system(size: AppMetrics.AddExpense.amountFontSize, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.55)
+                    .accessibilityLabel("Expense description")
                     .textInputAutocapitalization(.words)
                     .submitLabel(.next)
                     .focused($isDescriptionFocused)
                     .onSubmit {
-                        // Dismiss keyboard - user will tap amount field
                         isDescriptionFocused = false
+                        if !showSubexpenses { amountFocused = true }
                     }
                     .frame(maxWidth: .infinity)
             }
@@ -691,7 +849,8 @@ private struct CenterEntryBubble: View {
                             set: { amountText = String($0) }
                         ),
                         currency: currency,
-                        alignment: .center
+                        alignment: .center,
+                        externalFocus: $amountFocused
                     )
                     .frame(height: amountRowHeight)
                     .frame(maxWidth: .infinity)
@@ -724,8 +883,9 @@ private struct CenterEntryBubble: View {
                 } label: {
                     Image(systemName: showSubexpenses ? "minus.circle.fill" : "plus.circle.fill")
                         .font(.title2)
-                        .foregroundStyle(AppTheme.brand)
+                        .foregroundStyle(PurchaseStyle.ink)
                 }
+                .accessibilityLabel(showSubexpenses ? "Use just the total" : "Add separate amounts")
             }
 
             // Subexpenses list (when expanded)
@@ -999,41 +1159,62 @@ private struct PaidSplitBubble: View {
     @Binding var itemizedTip: Double
     @Binding var autoDistributeTaxTip: Bool
     let totalAmount: Double
+    let review: ExpenseSplitReview?
+    let warning: String?
+    let onAssist: () -> Void
 
     @State private var showPayerPicker = false
     @State private var showSplitDetail = false
 
-    var body: some View {
-        VStack(spacing: AppMetrics.AddExpense.paidSplitRowSpacing) {
-            HStack {
-                Text("Paid by")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(payerLabel) {
-                    if payerId != nil && (group.isDirect == true || group.members.count == 2) {
-                        if let other = group.members.first(where: { $0.id != payerId }) {
-                            payerId = other.id
-                        }
-                    } else {
-                        showPayerPicker = true
-                    }
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private func choice(_ label: String, value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            textSize.purchaseRow(spacing: 6) {
+                Text(label).font(.subheadline).foregroundStyle(.secondary)
+                if !textSize.isAccessibilitySize { Spacer() }
+                HStack(spacing: 6) {
+                    Text(value).font(.headline)
+                    Image(systemName: "chevron.right").font(.caption.bold())
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
                 }
-                    .font(.headline)
-                    .foregroundStyle(.primary)
             }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label).accessibilityValue(value)
+    }
 
-            Divider().opacity(0.2)
+    var body: some View {
+        VStack(spacing: 4) {
+            choice("Paid by", value: payerLabel) { showPayerPicker = true }
+            Divider()
+            choice("Split", value: modeTitle) { showSplitDetail = true }
 
-            HStack {
-                Text("Split")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(modeTitle) { showSplitDetail = true }
-                    .font(.headline)
-                    .foregroundStyle(.primary)
+            Button(action: onAssist) {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles").accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(assistantTitle).font(.headline)
+                        if let hint {
+                            Text(hint).font(.footnote).foregroundStyle(Color.primary.opacity(0.8))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+                }
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(PurchaseStyle.ink)
+                .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 46)
+                .padding(.vertical, 5)
+                .background(AppTheme.brand.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("expense.assistant")
         }
         .padding(AppMetrics.AddExpense.paidSplitInnerPadding)
         .background(AppTheme.card)
@@ -1047,7 +1228,7 @@ private struct PaidSplitBubble: View {
                             showPayerPicker = false
                         } label: {
                             HStack {
-                                Text(m.name)
+                                Text(m.id == currentUserMemberId ? "You" : m.name)
                                     .foregroundStyle(.primary)
                                 Spacer()
                                 if payerId == m.id {
@@ -1061,16 +1242,15 @@ private struct PaidSplitBubble: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                .navigationTitle("Select Payer")
-                .navigationBarTitleDisplayMode(.inline)
+                .purchaseTitle("Who paid?")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close") { showPayerPicker = false }
                     }
                 }
-                .tint(AppTheme.brand)
-                .toolbarColorScheme(.light, for: .navigationBar)
+                .tint(PurchaseStyle.ink)
             }
+            .presentationDetents(group.members.count > 5 || textSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
         .sheet(isPresented: $showSplitDetail) {
             NavigationStack {
@@ -1096,12 +1276,33 @@ private struct PaidSplitBubble: View {
     }
 
     private var modeTitle: String {
-        AddExpenseFlowLogic.splitModeSummary(
+        if review != nil { return "Exact amounts" }
+        return AddExpenseFlowLogic.splitModeSummary(
             mode: mode,
             selectedMembers: group.members.filter { involvedIds.contains($0.id) },
             totalMembers: group.members.count,
             currentUserMemberId: currentUserMemberId
         )
+    }
+    private var assistantTitle: String {
+        if warning != nil { return "Review changes" }
+        if review != nil { return "Edit split" }
+        return DeviceSplitAssistant.isAvailable ? "Split with AI" : "Describe split"
+    }
+
+    private var hint: String? {
+        if let warning { return warning }
+        if let review {
+            if review.amounts.count > 3 {
+                return review.balanceDescription ?? "Reviewed for \(review.amounts.count) people"
+            }
+            let amounts = review.context.people.compactMap { person -> String? in
+                guard let value = review.amounts[person.id], let cents = ExpenseMoneyLogic.cents(value) else { return nil }
+                return "\(person.name) \(PurchaseStyle.money(cents))"
+            }
+            return amounts.joined(separator: " · ")
+        }
+        return totalAmount > 0 ? "Say who owes what" : "Enter a total to get started"
     }
     private var payerLabel: String {
         AddExpensePayerLogic.payerLabel(
@@ -1139,10 +1340,9 @@ enum AddExpenseFlowLogic {
         group: SpendingGroup, participants: [GroupMember], splits: [ExpenseSplit], payerId: UUID
     ) -> (members: [GroupMember], splits: [ExpenseSplit])? {
         if participants.contains(where: { $0.id == payerId }) {
-            // A 0% allocation and deselecting the payer represent the same debt.
+            // The payer never repays their own share. Only the other person's debt is open.
             var selected = splits
-            if group.isDirect == true,
-               let index = selected.firstIndex(where: { $0.memberId == payerId && $0.amount == 0 }) {
+            if group.isDirect == true, let index = selected.firstIndex(where: { $0.memberId == payerId }) {
                 selected[index].isSettled = true
             }
             return (participants, selected)

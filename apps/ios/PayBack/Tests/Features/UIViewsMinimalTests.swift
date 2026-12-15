@@ -320,6 +320,41 @@ final class UIViewsMinimalTests: XCTestCase {
         XCTAssertFalse(closureCalled)
     }
 
+    func testRetryUsesSameIDsForEveryRowIncludingAZeroSharePayer() throws {
+        let me = GroupMember(name: "Me")
+        let alex = GroupMember(name: "Alex")
+        let group = SpendingGroup(name: "Alex", members: [me, alex], isDirect: true)
+        let identity = ExpenseSaveIdentity(members: group.members)
+        func selection() throws -> [ExpenseSplit] {
+            try XCTUnwrap(AddExpenseFlowLogic.saveSelection(group: group, participants: [me],
+                splits: [ExpenseSplit(memberId: me.id, amount: 43.87)], payerId: alex.id)).splits
+        }
+        let rows = try XCTUnwrap(identity.rows(for: selection(), payerID: alex.id))
+        XCTAssertEqual(rows.map(\.amount), [43.87, 0])
+        XCTAssertEqual(rows.map(\.isSettled), [false, true])
+        XCTAssertEqual(Set(rows.map(\.id)).count, 2)
+        XCTAssertEqual(try identity.rows(for: Array(selection().reversed()), payerID: alex.id), Array(rows.reversed()))
+        XCTAssertNil(identity.rows(for: [ExpenseSplit(memberId: UUID(), amount: 43.87)], payerID: alex.id))
+        let next = ExpenseSaveIdentity(members: group.members)
+        XCTAssertNotEqual(identity.id, next.id)
+        XCTAssertNotEqual(try next.rows(for: selection(), payerID: alex.id), rows)
+    }
+
+    func testDirectPayerNeverOwesTheirOwnShare() throws {
+        let me = GroupMember(name: "Me")
+        let friend = GroupMember(name: "Alex")
+        let group = SpendingGroup(name: "Alex", members: [me, friend], isDirect: true)
+        for payer in group.members {
+            let rows = group.members.map { ExpenseSplit(memberId: $0.id, amount: 10) }
+            let selection = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+                group: group, participants: group.members, splits: rows, payerId: payer.id
+            ))
+            XCTAssertEqual(selection.splits.map(\.id), rows.map(\.id))
+            XCTAssertEqual(selection.splits.filter(\.isSettled).map(\.memberId), [payer.id],
+                           "After the other person repays, there must be no open share left")
+        }
+    }
+
     func testDirectPayerCanPayEverythingWithoutChangingTheSelectedDebt() throws {
         let me = GroupMember(name: "Me")
         let friend = GroupMember(name: "Friend")

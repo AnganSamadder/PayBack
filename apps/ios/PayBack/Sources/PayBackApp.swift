@@ -405,8 +405,16 @@ extension NWInterface.InterfaceType {
 
 @main
 struct PayBackApp: App {
+    private static var usesExpenseFixture: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ExpenseAssistantFixture.isEnabled
+        #else
+        false
+        #endif
+    }
+
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @State private var clerk: Clerk
+    @State private var clerk: Clerk?
 
     #if !PAYBACK_CI_NO_CONVEX
     let convexClient: ConvexClientWithAuth<ClerkAuthResult>?
@@ -416,9 +424,8 @@ struct PayBackApp: App {
         // Start performance tracking
         AppConfig.markAppStart()
 
-        let clerk = Clerk.configure(
-            publishableKey: AppConfig.clerkPublishableKey
-        )
+        // The isolated simulator fixture must never initialize a networked auth session.
+        let clerk = Self.usesExpenseFixture ? nil : Clerk.configure(publishableKey: AppConfig.clerkPublishableKey)
         _clerk = State(initialValue: clerk)
 
         // Log startup configuration
@@ -426,7 +433,7 @@ struct PayBackApp: App {
         AppConfig.markTiming("Configuration logged")
 
         #if !PAYBACK_CI_NO_CONVEX
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil && !Self.usesExpenseFixture {
             let authProvider = ClerkAuthProvider(jwtTemplate: "convex")
             AppConfig.markTiming("ClerkAuthProvider created")
 
@@ -455,9 +462,17 @@ struct PayBackApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootViewWithStore()
-                .environment(clerk)
-                .tint(AppTheme.brand)
+            // Unit tests mount the views they exercise. Starting the real auth scene here
+            // also starts autofocus and async account work outside each test's ownership.
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+                Color.clear
+            } else if let clerk {
+                RootViewWithStore().environment(clerk).tint(AppTheme.brand)
+            } else {
+                #if DEBUG && targetEnvironment(simulator)
+                ExpenseAssistantFixture().tint(AppTheme.brand)
+                #endif
+            }
         }
     }
 }

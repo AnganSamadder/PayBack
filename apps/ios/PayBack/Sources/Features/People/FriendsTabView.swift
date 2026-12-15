@@ -179,32 +179,36 @@ private struct FriendsList: View {
             VStack(spacing: 0) {
                 // Sort options
                 HStack(spacing: 12) {
-                    Text("Sort by:")
-                        .font(.system(.footnote, design: .rounded, weight: .medium))
-                        .foregroundStyle(.secondary)
-
-                    // Sort type buttons
-                    HStack(spacing: 4) {
-                        ForEach(SortOrder.allCases, id: \.self) { order in
-                            Button(action: {
-                                sortOrder = order
-                            }) {
-                                Text(order.displayName)
-                                    .font(.system(.footnote, design: .rounded, weight: .medium))
-                                    .foregroundStyle(sortOrder == order ? .white : .secondary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .fill(sortOrder == order ? AppTheme.brand : Color.clear)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .stroke(sortOrder == order ? AppTheme.brand : Color.secondary.opacity(0.3), lineWidth: 1)
-                                    )
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Text("Sort by:").foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                ForEach(SortOrder.allCases, id: \.self) { order in
+                                    Button { sortOrder = order } label: {
+                                        Text(order.displayName)
+                                            .foregroundStyle(sortOrder == order ? Color.black : .secondary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(sortOrder == order ? AppTheme.brand : Color.clear,
+                                                        in: RoundedRectangle(cornerRadius: 8))
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: 8)
+                                                    .stroke(sortOrder == order ? AppTheme.brand : Color.secondary.opacity(0.3))
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(sortOrder == order ? .isSelected : [])
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
+                        .font(.system(.footnote, design: .rounded, weight: .medium))
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Picker("Sort by", selection: $sortOrder) {
+                            ForEach(SortOrder.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(AppTheme.brandInk)
                     }
 
                     Spacer()
@@ -217,9 +221,12 @@ private struct FriendsList: View {
                     }) {
                         Image(systemName: "arrow.up.arrow.down")
                             .font(.system(.body, weight: .semibold))
-                            .foregroundStyle(AppTheme.brand)
+                            .foregroundStyle(AppTheme.brandInk)
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Sort direction")
+                    .accessibilityValue(isAscending ? "Ascending" : "Descending")
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 12)

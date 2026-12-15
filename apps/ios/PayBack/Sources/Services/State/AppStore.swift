@@ -2098,6 +2098,9 @@ func completeAuthentication(id: String, email: String, name: String?) {
         directExpenseLedger: SpendingGroup? = nil
     ) async throws {
         try Task.checkCancellation()
+        guard latestExpenseUpsertMutationIds[expense.id] == nil else {
+            throw PurchaseFlowError.actionable("This expense is already being saved.")
+        }
         if let directExpenseLedger {
             guard directExpenseLedger.isDirect == true, directExpenseLedger.id == expense.groupId else {
                 throw PayBackError.underlying(message: "Direct expense ledger does not match the expense.")
@@ -2110,8 +2113,12 @@ func completeAuthentication(id: String, email: String, name: String?) {
             expenseToStore.ownerAccountId = session?.account.id
         }
 
-        expenses.append(expenseToStore)
-        persistCurrentState()
+        // Realtime may have acknowledged a save even if its response never arrived.
+        let acknowledged = expenses.first { $0.id == expense.id }
+        if acknowledged == nil {
+            expenses.append(expenseToStore)
+            persistCurrentState()
+        }
 
         guard !isImporting, session != nil else {
             commitDirectExpenseLedgerIfNeeded(directExpenseLedger)
@@ -2122,8 +2129,10 @@ func completeAuthentication(id: String, email: String, name: String?) {
 
         #if !PAYBACK_CI_NO_CONVEX
         if expenseCloudService is NoopExpenseCloudService {
-            expenses.removeAll { $0.id == expenseToStore.id }
-            persistCurrentState()
+            if acknowledged == nil {
+                expenses.removeAll { $0.id == expenseToStore.id }
+                persistCurrentState()
+            }
             throw PayBackError.configurationMissing(service: "Convex expense sync")
         }
         #endif
@@ -2133,7 +2142,8 @@ func completeAuthentication(id: String, email: String, name: String?) {
         pendingExpenseDeleteIds.remove(expenseToStore.id)
         pendingExpenseUpsertIds.insert(expenseToStore.id)
         let mutationToken = UUID()
-        latestExpenseUpsertMutationIds[expenseToStore.id] = ExpenseUpsertMutationToken(id: mutationToken, snapshotGeneration: financialSnapshotPublicationGeneration)
+        latestExpenseUpsertMutationIds[expenseToStore.id] = ExpenseUpsertMutationToken(
+            id: mutationToken, snapshotGeneration: financialSnapshotPublicationGeneration, latestServerExpense: acknowledged)
 
         do {
             let saved = try await retryPolicy.execute {
@@ -3726,9 +3736,12 @@ func completeAuthentication(id: String, email: String, name: String?) {
     }
 
     func groupSettlementSplits(in expense: Expense) -> [ExpenseSplit] {
-        // Direct purchases can remain attached to a group after conversion.
-        guard isDirectExpense(expense) else { return expense.splits }
-        return expense.splits.filter { !areSamePerson($0.memberId, expense.paidByMemberId, in: expense) }
+        // Direct expenses can remain attached after conversion. In new group expenses the
+        // payer's own row starts settled, which doesn't count as a repayment.
+        let direct = isDirectExpense(expense)
+        return expense.splits.filter { row in
+            !(direct || row.isSettled) || !areSamePerson(row.memberId, expense.paidByMemberId, in: expense)
+        }
     }
 
     func groupSettlementProgress(in expense: Expense) -> String? {

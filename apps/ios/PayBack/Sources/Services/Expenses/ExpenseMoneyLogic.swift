@@ -26,7 +26,12 @@ enum ExpenseMoneyLogic {
               let maxWeight = weights.values.max(), maxWeight > 0 else { throw AllocationError.invalidWeights }
         let normalized = ids.map { weights[$0, default: 0] / maxWeight }
         let denominator = normalized.reduce(0, +)
-        var allocations = normalized.map { Int64(floor(Double(totalCents) * ($0 / denominator))) }
+        // Exact shares already balance. Normalizing $10.99 + $6.01 as weights
+        // can floor the second share to $6 and hand its cent to the first.
+        var allocations = ids.compactMap { cents(weights[$0, default: 0]) }
+        if allocations.count != ids.count || allocations.reduce(0, +) != totalCents {
+            allocations = normalized.map { Int64(floor(Double(totalCents) * ($0 / denominator))) }
+        }
         var remainder = totalCents - allocations.reduce(0, +)
         // Floating representation can move at most a handful of units at the
         // boundary. Redistribute in UUID order, never incidental display order.

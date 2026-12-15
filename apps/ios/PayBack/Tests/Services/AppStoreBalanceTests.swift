@@ -156,6 +156,46 @@ final class AppStoreBalanceTests: XCTestCase {
         XCTAssertEqual(sut.balanceByCurrency(forFriend: friend), ["USD": -15])
     }
 
+    func testNewSplitCanSettleAllDebtsWhenPayerHadAShareOrPaidForOthers() async throws {
+        let me = sut.currentUser
+        let alex = GroupMember(name: "Alex")
+        let maya = GroupMember(name: "Maya")
+        sut.session = UserSession(account: UserAccount(
+            id: "owner", email: "owner@example.com", displayName: me.name, linkedMemberId: me.id
+        ))
+        sut.friends = [alex, maya].map { AccountFriend(memberId: $0.id, name: $0.name, status: "manual") }
+        for kind in [ExpenseContextKind.group, .groupedIndividual] {
+            for ownShare in [0.0, 13.75] {
+                let group = SpendingGroup(name: "Dinner", members: [me, alex, maya])
+                if kind == .group { sut.groups.append(group) }
+                let shares = [ExpenseSplit(memberId: me.id, amount: ownShare),
+                              ExpenseSplit(memberId: alex.id, amount: 9.79),
+                              ExpenseSplit(memberId: maya.id, amount: 23.69)]
+                let selected = try XCTUnwrap(AddExpenseFlowLogic.saveSelection(
+                    group: group, participants: group.members, splits: shares, payerId: me.id
+                ))
+                let submission = ExpenseSaveIdentity(members: selected.members)
+                let rows = try XCTUnwrap(submission.rows(for: selected.splits, payerID: me.id))
+                let expense = Expense(id: submission.id, groupId: group.id, description: "Dinner",
+                    totalAmount: 33.48 + ownShare, paidByMemberId: me.id, involvedMemberIds: selected.members.map(\.id),
+                    splits: rows, contextKind: kind, currencyCode: "USD")
+                try await sut.addExpenseAndSync(expense)
+                XCTAssertEqual(rows.filter(\.isSettled).map(\.memberId), [me.id])
+                XCTAssertFalse(sut.hasSettledDebtor(in: expense))
+                XCTAssertNil(sut.groupSettlementProgress(in: expense))
+                try await sut.settleExpenseForMember(expense, memberId: alex.id)
+                let partial = try XCTUnwrap(sut.expenses.first { $0.id == expense.id })
+                XCTAssertEqual(sut.groupSettlementProgress(in: partial), "1/2 settled")
+                try await sut.settleExpenseForMember(partial, memberId: maya.id)
+                let saved = try await mockExpenseCloudService.fetchExpenses()
+                let repaid = try XCTUnwrap(saved.first { $0.id == expense.id })
+                XCTAssertTrue(repaid.splits.allSatisfy(\.isSettled))
+                XCTAssertTrue(sut.isSettledForDisplay(repaid))
+                XCTAssertNil(sut.groupSettlementProgress(in: repaid))
+            }
+        }
+    }
+
     func testDirectReceiptIgnoresOnlyThePayersOpenZeroShare() {
         let payer = UUID()
         let payerAlias = UUID()
