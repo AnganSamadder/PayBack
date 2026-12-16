@@ -14,6 +14,11 @@ enum AppTheme {
     private static let lightModeBrand = UIColor(red: 0.06, green: 0.72, blue: 0.78, alpha: 1.0) // Light mode teal
     private static let darkModeBrand = UIColor(red: 0.0, green: 0.8, blue: 0.9, alpha: 1.0) // Dark mode turquoise
 
+    /// Text on pale cards needs a darker teal than the brand fill.
+    static let brandInk = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark ? darkModeBrand : UIColor(red: 0, green: 0.39, blue: 0.43, alpha: 1)
+    })
+
     // Dynamic brand color: teal in light, turquoise blue in dark
     static let brand: Color = Color(UIColor { traits in
         switch traits.userInterfaceStyle {
@@ -564,7 +569,11 @@ struct SmartCurrencyField: View {
             TextField("", text: $inputBuffer)
                 .keyboardType(.numberPad)
                 .focused($internalFocus)
-                .opacity(0)
+                .foregroundStyle(.clear)
+                .tint(.clear)
+                .accessibilityLabel("Amount")
+                .accessibilityValue(amount.formatted(.currency(code: currency)))
+                .accessibilityHint("Enter digits including cents.")
                 .onChange(of: inputBuffer) { _, newVal in
                     handleInput(newVal)
                 }
@@ -573,7 +582,10 @@ struct SmartCurrencyField: View {
             HStack(spacing: 8) {
                 Text(amount.formatted(.currency(code: currency)))
                     .font(font)
-                    .foregroundStyle(amount == 0 ? Color.secondary.opacity(0.5) : AppTheme.brand)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.45)
+                    .foregroundStyle(amount == 0 ? Color.secondary : AppTheme.brandInk)
+                    .accessibilityHidden(true)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         internalFocus = true

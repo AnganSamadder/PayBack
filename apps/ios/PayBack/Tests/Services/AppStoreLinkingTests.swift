@@ -310,6 +310,47 @@ extension AppStoreLinkingTests {
         XCTFail("Save did not reach controlled suspension")
     }
 
+    func testExpenseRetryAfterRealtimeAcknowledgmentKeepsOneExpense() async throws {
+        let expense = await cancellationExpenseFixture()
+        await mockExpenseCloudService.suspendNextUpsertAfterCommit()
+        let first = Task { try await sut.addExpenseAndSync(expense) }
+        try await waitForSuspendedUpsert()
+        await sut.loadRemoteData()
+        first.cancel()
+        await mockExpenseCloudService.resumeUpsert()
+        do { try await first.value; XCTFail("A cancelled response must not report success") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(sut.expenses.map(\.id), [expense.id], "Realtime acknowledged the save")
+
+        await mockExpenseCloudService.setShouldFail(true)
+        do {
+            try await sut.addExpenseAndSync(expense)
+            XCTFail("Expected an unavailable service")
+        } catch { XCTAssertFalse(error is CancellationError) }
+        XCTAssertEqual(sut.expenses.map(\.id), [expense.id], "Failed retry must preserve the acknowledged row")
+
+        await mockExpenseCloudService.setShouldFail(false)
+        try await sut.addExpenseAndSync(expense)
+        XCTAssertEqual(sut.expenses.map(\.id), [expense.id])
+        XCTAssertEqual(mockPersistence.storedData().expenses.map(\.id), [expense.id])
+    }
+
+    func testExpenseDoubleTapDoesNotSupersedeTheFirstTransaction() async throws {
+        let expense = await cancellationExpenseFixture()
+        await mockExpenseCloudService.suspendNextUpsert()
+        let first = Task { try await sut.addExpenseAndSync(expense) }
+        try await waitForSuspendedUpsert()
+        do {
+            try await sut.addExpenseAndSync(expense)
+            XCTFail("Second tap must not start another save")
+        } catch { XCTAssertTrue(error is PurchaseFlowError) }
+        await mockExpenseCloudService.resumeUpsert()
+        try await first.value
+        let calls = await mockExpenseCloudService.currentUpsertInvocationCount()
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(sut.expenses.map(\.id), [expense.id])
+    }
+
     func testReview_CancelledExpenseSaveBeforeSendPublishesNothing() async throws {
         let expense = await cancellationExpenseFixture()
         let task = Task { @MainActor in

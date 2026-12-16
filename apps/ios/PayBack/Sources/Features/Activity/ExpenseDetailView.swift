@@ -11,6 +11,7 @@ enum SettlementErrorPresentation {
 
 struct ExpenseDetailView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.rootTabLayout) private var tabLayout
     @EnvironmentObject var store: AppStore
     let expense: Expense
 
@@ -25,6 +26,12 @@ struct ExpenseDetailView: View {
     // Non-payer splits only (these are the people who owe)
     private var debtSplits: [ExpenseSplit] {
         expense.splits.filter { !store.areSamePerson($0.memberId, expense.paidByMemberId, in: expense) }
+    }
+
+    private var payerShare: IdentitySplitSummary {
+        SettlementAmountLogic.identitySummary(for: expense) { id in
+            store.areSamePerson(id, expense.paidByMemberId, in: expense)
+        }
     }
 
     private var isDirect: Bool {
@@ -64,6 +71,7 @@ struct ExpenseDetailView: View {
                 .padding(.vertical, 16)
                 .background(Color.clear)
             }
+            .padding(.bottom, tabLayout.raisedButtonClearance)
         }
         .navigationTitle("Expense Details")
         .navigationBarTitleDisplayMode(.inline)
@@ -130,25 +138,33 @@ struct ExpenseDetailView: View {
     }
 
     private var headerCard: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 10) {
             GroupIcon(name: expense.description)
-                .frame(width: 64, height: 64)
+                .frame(width: 44, height: 44)
 
-            Text(expense.description)
-                .font(.system(.title2, design: .rounded, weight: .bold))
-                .multilineTextAlignment(.center)
+            VStack(spacing: 4) {
+                Text(expense.description)
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                if store.isGroupExpense(expense), let group = store.group(by: expense.groupId), group.isDirect != true {
+                    Label(group.name, systemImage: "person.2")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.center)
 
             Text(ExpenseMoneyText.format(expense.totalAmount, currencyCode: expense.currencyCode))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .font(.system(.title, design: .rounded, weight: .bold))
-                .foregroundStyle(AppTheme.brand)
+                .foregroundStyle(AppTheme.brandInk)
 
             Text(expense.date, style: .date)
                 .font(.system(.body, design: .rounded))
                 .foregroundStyle(.secondary)
         }
-        .padding(24)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
         .background(AppTheme.card)
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .overlay(
@@ -187,6 +203,16 @@ struct ExpenseDetailView: View {
                     value: memberName(for: expense.paidByMemberId),
                     isHighlighted: iAmPayer
                 )
+
+                // A share of the original total, never a debt to settle.
+                let payer = payerShare
+                if payer.hasMatchingSplits {
+                    PaymentDetailRow(
+                        title: iAmPayer ? "Your share" : "\(memberName(for: expense.paidByMemberId))’s share",
+                        value: currency(payer.totalAmount),
+                        isHighlighted: false
+                    )
+                }
 
                 ForEach(debtSplits) { split in
                     let isMe = store.isMe(split.memberId, in: expense)
@@ -443,22 +469,25 @@ struct ExpenseDetailView: View {
 // MARK: - Supporting Views
 
 struct PaymentDetailRow: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let title: String
     let value: String
     let isHighlighted: Bool
 
     var body: some View {
-        HStack {
+        textSize.purchaseRow(spacing: 4) {
             Text(title)
                 .font(.system(.body, design: .rounded))
                 .foregroundStyle(isHighlighted ? .primary : .secondary)
 
-            Spacer()
+            if !textSize.isAccessibilitySize { Spacer() }
 
             Text(value)
                 .font(.system(.body, design: .rounded, weight: isHighlighted ? .semibold : .regular))
-                .foregroundStyle(isHighlighted ? AppTheme.brand : .primary)
+                .foregroundStyle(isHighlighted ? AppTheme.brandInk : .primary)
+                .monospacedDigit().layoutPriority(1)
         }
+        .accessibilityElement(children: .combine)
         .padding(.vertical, 8)
         .padding(.horizontal, 16)
         .background(

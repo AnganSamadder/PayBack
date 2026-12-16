@@ -20,6 +20,13 @@ final class ExpenseMoneyContractTests: XCTestCase {
         XCTAssertEqual(try ExpenseMoneyLogic.allocate(total: 0.01, weights: [c: 1, b: 1, a: 1]), [a: 0.01, b: 0, c: 0])
     }
 
+    func testReopeningAnExactSplitCannotMoveACentBetweenPeople() throws {
+        let reviewed = [a: 10.99, b: 6.01]
+        XCTAssertEqual(try ExpenseMoneyLogic.allocate(total: 17, weights: reviewed), reviewed)
+        XCTAssertEqual(try ExpenseMoneyLogic.allocate(total: 17, weights: reviewed, adjustments: [a: -0.01, b: 0.01]),
+                       [a: 10.98, b: 6.02])
+    }
+
     func testInvalidTotalsWeightsAndUnbalancedAdjustmentsReject() throws {
         for total in [Double.nan, .infinity, -1, 0, 0.001, 1_000_000_000.01] {
             XCTAssertThrowsError(try ExpenseMoneyLogic.allocate(total: total, weights: [a: 1]))

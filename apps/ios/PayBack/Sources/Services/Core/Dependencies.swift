@@ -236,6 +236,9 @@ final class Dependencies: Sendable {
     /// Resets the shared instance to default production dependencies.
     /// Useful for cleaning up after tests.
     static func reset() {
+        // A first write also initializes Swift's lazy static storage. Do that before
+        // taking stateLock because default service construction reads the same lock.
+        _ = current
         // Clear state under the lock first
         stateLock.lock()
         convexClient = nil

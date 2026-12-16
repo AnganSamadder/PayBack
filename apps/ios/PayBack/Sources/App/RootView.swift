@@ -1,27 +1,46 @@
 import SwiftUI
 import UIKit
 
+struct RootTabLayout: Equatable {
+    static let addDiameter: CGFloat = 64
+    let hasSideControls: Bool
+
+    init(insets: EdgeInsets = EdgeInsets()) {
+        // In portrait a side rail occupies the leading or trailing safe area.
+        hasSideControls = insets.leading > 0 || insets.trailing > 0
+    }
+
+    var tabs: [RootTab] { RootTab.allCases.filter { !hasSideControls || $0 != .fabSpacer } }
+    var addBottomPadding: CGFloat { hasSideControls ? 8 : 50 }
+    var contentBottomPadding: CGFloat { hasSideControls ? Self.addDiameter + 2 * addBottomPadding : 0 }
+    var raisedButtonClearance: CGFloat { hasSideControls ? 0 : 44 }
+}
+
+extension EnvironmentValues {
+    @Entry var rootTabLayout = RootTabLayout()
+}
+
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @Binding var pendingInviteToken: UUID?
 
     @State private var tabNavigationState = TabNavigationState()
+    @State private var tabLayout = RootTabLayout()
     @State private var showAddOverlay: Bool = false
+    @State private var showReceipt = false
     @State private var selectedGroupForNewExpense: SpendingGroup?
-    @Namespace private var addNS
     @State private var backgroundSnapshot: UIImage?
     @State private var showPickerUI: Bool = false
-    @State private var circleSize: CGFloat = 64
+    @State private var circleSize = RootTabLayout.addDiameter
     @State private var showExpandingCircle: Bool = false
     @State private var showInviteClaim: Bool = false
     @State private var inviteTokenToShow: UUID?
 
     var body: some View {
+        let isAddingExpense = showAddOverlay || selectedGroupForNewExpense != nil
         ZStack {
             VStack(spacing: 0) {
-                // Main content with native 5-tab TabView
                 TabView(selection: selectedTabBinding) {
-                    // Tab 0: Friends
                     FriendsTabView(
                         path: $tabNavigationState.friendsPath,
                         selectedRootTab: selectedTabBinding,
@@ -34,7 +53,6 @@ struct RootView: View {
                         }
                         .tag(RootTab.friends.rawValue)
 
-                    // Tab 1: Groups
                     GroupsTabView(
                         path: $tabNavigationState.groupsPath,
                         selectedRootTab: selectedTabBinding,
@@ -47,15 +65,13 @@ struct RootView: View {
                         }
                         .tag(RootTab.groups.rawValue)
 
-                    // Tab 2: Empty spacer for FAB (invisible but takes space)
-                    Color.clear
-                        .tabItem {
-                            // Empty - no icon or text, FAB covers this
-                            Text("")
-                        }
-                        .tag(RootTab.fabSpacer.rawValue)
+                    // Only the bottom tab bar needs a gap for the Add button.
+                    if !tabLayout.hasSideControls {
+                        Color.clear
+                            .tabItem { Text("") }
+                            .tag(RootTab.fabSpacer.rawValue)
+                    }
 
-                    // Tab 3: Activity
                     ActivityView(
                         path: $tabNavigationState.activityPath,
                         selectedSegment: $tabNavigationState.activitySegment,
@@ -68,7 +84,6 @@ struct RootView: View {
                         }
                         .tag(RootTab.activity.rawValue)
 
-                    // Tab 4: Profile
                     ProfileView(
                         path: $tabNavigationState.profilePath,
                         rootResetToken: tabNavigationState.profileRootResetToken
@@ -80,37 +95,41 @@ struct RootView: View {
                         }
                         .tag(RootTab.profile.rawValue)
                 }
+                .environment(\.rootTabLayout, tabLayout)
                 .background(
                     TabBarReselectObserver(onTabTap: handleTabTap)
                         .frame(width: 0, height: 0)
                 )
             }
+            .padding(.bottom, tabLayout.contentBottomPadding)
+            .allowsHitTesting(!isAddingExpense)
+            .accessibilityHidden(isAddingExpense)
 
-            // Center FAB overlay; expose bounds via preference for precise circle origin
+            // Keep the expansion origin, but remove the button behind the picker and keyboard.
             VStack {
                 Spacer()
-                HStack {
-                    Spacer()
-                    AddFAB(action: openAdd, namespace: addNS, isActive: showAddOverlay || selectedGroupForNewExpense != nil)
-                        .allowsHitTesting(!(showAddOverlay || selectedGroupForNewExpense != nil))
-                        // Anchor preference set inside AddFAB
-                    Spacer()
-                }
+                Color.clear
+                    .frame(width: RootTabLayout.addDiameter, height: RootTabLayout.addDiameter)
+                    .anchorPreference(key: FABBoundsKey.self, value: .bounds) { $0 }
+                    .overlay {
+                        if !isAddingExpense { AddFAB(action: openAdd) }
+                    }
             }
-            .padding(.bottom, 50) // Aligns FAB with center of tab bar
+            .allowsHitTesting(!isAddingExpense)
+            .padding(.bottom, tabLayout.addBottomPadding)
 
             // Teal background + picker are attached via overlay on the ZStack below
 
-            // Frozen snapshot of previous content shown behind the add page while it is active
+            // Keep the snapshot out of layout when the keyboard reduces the available height.
             if selectedGroupForNewExpense != nil, let snapshot = backgroundSnapshot {
-                Image(uiImage: snapshot)
-                    .resizable()
-                    .scaledToFill()
+                Color.clear
+                    .overlay { Image(uiImage: snapshot).resizable().scaledToFill() }
+                    .clipped()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                     .ignoresSafeArea()
                     .zIndex(1)
             }
-
-
 
             // AddExpenseView on top
             if let group = selectedGroupForNewExpense {
@@ -121,6 +140,9 @@ struct RootView: View {
                     }
                 })
                     .environmentObject(store)
+                    // Mark the entire panel as modal so its toolbar and scroller are peers.
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
                     .transition(.opacity.animation(.easeInOut(duration: 0.2)))
                     .zIndex(3)
             }
@@ -177,6 +199,11 @@ struct RootView: View {
                     if showAddOverlay && showPickerUI {
                         TargetPicker(
                             onClose: closeAdd,
+                            onReceipt: {
+                                closeAdd()
+                                backgroundSnapshot = nil
+                                showReceipt = true
+                            },
                             onSelectGroup: { group in
                                 withAnimation(.easeInOut(duration: 0.2)) {
                                     showPickerUI = false
@@ -202,14 +229,20 @@ struct RootView: View {
                             }
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAddTraits(.isModal)
                         .transition(.opacity.animation(.easeInOut(duration: 0.2)))
                     }
                 }
             }
         }
         .statusBarHidden(true)
-        .ignoresSafeArea(.container, edges: showAddOverlay ? [] : .bottom)
+        .ignoresSafeArea(.container, edges: showAddOverlay || tabLayout.hasSideControls ? [] : .bottom)
+        .onGeometryChange(for: RootTabLayout.self) { proxy in
+            RootTabLayout(insets: proxy.safeAreaInsets)
+        } action: { tabLayout = $0 }
         // keep preference available; circle rendered inside ZStack above
+        .sheet(isPresented: $showReceipt) { ReceiptIntakeView() }
         .sheet(isPresented: $showInviteClaim) {
             if let tokenId = inviteTokenToShow {
                 InviteLinkClaimView(tokenId: tokenId)
@@ -253,7 +286,7 @@ struct RootView: View {
     private func openAdd() {
         backgroundSnapshot = captureWindowSnapshot()
         showPickerUI = false
-        circleSize = 64
+        circleSize = RootTabLayout.addDiameter
         showExpandingCircle = true
         withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { showAddOverlay = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -267,11 +300,12 @@ struct RootView: View {
             showAddOverlay = false
             showExpandingCircle = false
         }
-        circleSize = 64
+        circleSize = RootTabLayout.addDiameter
     }
 
     private func resetAccountScopedPresentation() {
         tabNavigationState.resetAllToRoot()
+        showReceipt = false
         showAddOverlay = false
         showPickerUI = false
         showExpandingCircle = false
@@ -279,7 +313,7 @@ struct RootView: View {
         backgroundSnapshot = nil
         showInviteClaim = false
         inviteTokenToShow = nil
-        circleSize = 64
+        circleSize = RootTabLayout.addDiameter
     }
 
     private func captureWindowSnapshot() -> UIImage? {
@@ -304,9 +338,9 @@ struct RootView: View {
     }
 
     private func handleTabTap(index: Int, isReselect: Bool) {
-        guard let tappedTab = RootTab(rawValue: index), tappedTab != .fabSpacer else {
-            return
-        }
+        let tabs = tabLayout.tabs
+        guard tabs.indices.contains(index) else { return }
+        let tappedTab = tabs[index]
 
         if isReselect {
             switch tappedTab {
@@ -335,22 +369,18 @@ private struct FABBoundsKey: PreferenceKey {
 
 private struct AddFAB: View {
     let action: () -> Void
-    let namespace: Namespace.ID
-    let isActive: Bool
     var body: some View {
         Button(action: action) {
             ZStack {
                 Circle()
                     .fill(AppTheme.brand)
-                    .frame(width: 64, height: 64)
+                    .frame(width: RootTabLayout.addDiameter, height: RootTabLayout.addDiameter)
                     .shadow(color: AppTheme.brand.opacity(0.35), radius: 8, y: 4)
                 Image(systemName: "plus")
                     .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(AppTheme.plusIconColor)
             }
         }
-        .anchorPreference(key: FABBoundsKey.self, value: .bounds) { $0 }
-        .opacity(isActive ? 0 : 1)
         .accessibilityLabel("Add")
     }
 }
@@ -359,76 +389,73 @@ private struct AddFAB: View {
 private struct TargetPicker: View {
     @EnvironmentObject var store: AppStore
     let onClose: () -> Void
+    let onReceipt: () -> Void
     let onSelectGroup: (SpendingGroup) -> Void
     let onSelectFriend: (GroupMember) -> Void
     let onSelectFriends: ([GroupMember]) -> Void
     @State private var isSelectingPeople = false
     @State private var selectedFriendIds: Set<UUID> = []
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var groups: [SpendingGroup] { store.groups.filter { $0.isDirect != true } }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Choose target")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(AppTheme.chooseTargetTextColor)
+                Text(isSelectingPeople ? "Select people" : "Add expense")
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if AppConfig.groupedIndividualCreationEnabled {
-                    if isSelectingPeople {
-                        Button(action: confirmSelectedFriends) {
-                            Text("Continue")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(selectedFriendIds.count >= 2 ? .white : AppTheme.chooseTargetTextColor.opacity(0.6))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(
-                                    Capsule().fill(
-                                        selectedFriendIds.count >= 2
-                                            ? AppTheme.brand
-                                            : AppTheme.chooseTargetTextColor.opacity(0.15)
-                                    )
-                                )
-                        }
-                        .disabled(selectedFriendIds.count < 2)
-
-                        Button(action: {
-                            isSelectingPeople = false
-                            selectedFriendIds.removeAll()
-                        }) {
-                            Text("Cancel")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(AppTheme.chooseTargetTextColor)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Capsule().fill(AppTheme.chooseTargetTextColor.opacity(0.15)))
-                        }
-                    } else {
-                        Button(action: { isSelectingPeople = true }) {
-                            Text("Select People")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Capsule().fill(AppTheme.brand))
-                        }
-                    }
-                }
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(AppTheme.chooseTargetTextColor)
-                        .padding(8)
-                        .background(Capsule().fill(AppTheme.chooseTargetTextColor.opacity(0.15)))
+                if isSelectingPeople {
+                    Button("Cancel") {
+                        isSelectingPeople = false
+                        selectedFriendIds.removeAll()
+                    }.frame(minHeight: 44)
+                } else {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.body.bold())
+                            .padding(8)
+                            .background(.primary.opacity(0.1), in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("Close")
                 }
             }
-            .padding(.horizontal)
-            .padding(.top, 24)
-            .padding(.bottom, 8)
+            .padding(.horizontal).padding(.top, 14)
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if isSelectingPeople {
+                        Text("Choose at least two friends. You’re included.")
+                            .font(.subheadline)
+                    } else if directExpenseTargets.isEmpty && groups.isEmpty {
+                        Text("Add a friend or join a group to split an expense.")
+                    } else {
+                        Label(DeviceSplitAssistant.isAvailable
+                            ? "Choose who’s sharing, then enter a total and split with AI or by hand."
+                            : "Choose who’s sharing, then enter a total and describe the split or enter amounts.",
+                              systemImage: "sparkles")
+                            .font(.subheadline.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 4)
+                    }
                     // Friends section (cards on white background)
                     if !directExpenseTargets.isEmpty {
-                        SectionHeader(text: isSelectingPeople ? "People" : "Friends")
+                        if !isSelectingPeople {
+                            textSize.purchaseRow(spacing: 4) {
+                                SectionHeader(text: "Friends")
+                                if AppConfig.groupedIndividualCreationEnabled && directExpenseTargets.count > 1 {
+                                    if !textSize.isAccessibilitySize { Spacer() }
+                                    Button { isSelectingPeople = true } label: {
+                                        Label("Select People", systemImage: "person.2.badge.plus")
+                                            .font(.subheadline.weight(.semibold))
+                                            .padding(.horizontal, 12).padding(.vertical, 7)
+                                            .background(.primary.opacity(0.1), in: Capsule())
+                                            .frame(minHeight: 44)
+                                    }
+                                }
+                            }
+                        }
                         VStack(spacing: 12) {
                             ForEach(directExpenseTargets) { m in
                                 Button {
@@ -447,11 +474,11 @@ private struct TargetPicker: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(m.name)
                                                 .font(.headline)
-                                                .foregroundStyle(AppTheme.brandTextColor)
+                                                .foregroundStyle(.primary)
                                             if isSelectingPeople {
                                                 Text(selectedFriendIds.contains(m.id) ? "Selected" : "Tap to add")
                                                     .font(.caption)
-                                                    .foregroundStyle(AppTheme.brandTextColor.opacity(0.65))
+                                                    .foregroundStyle(.secondary)
                                             }
                                         }
                                         Spacer()
@@ -460,13 +487,13 @@ private struct TargetPicker: View {
                                                 .font(.system(size: 20, weight: .semibold))
                                                 .foregroundStyle(
                                                     selectedFriendIds.contains(m.id)
-                                                        ? AppTheme.brand
-                                                        : AppTheme.brandTextColor.opacity(0.35)
+                                                        ? PurchaseStyle.ink
+                                                        : Color.secondary
                                                 )
                                         }
                                     }
                                     .padding(.horizontal)
-                                    .padding(.vertical, 14)
+                                    .padding(.vertical, 11)
                                     .background(AppTheme.card)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 }
@@ -475,22 +502,21 @@ private struct TargetPicker: View {
                     }
 
                     // Groups section (cards on white background)
-                    let nonDirectGroups = store.groups.filter { !($0.isDirect ?? false) }
-                    if !isSelectingPeople && !nonDirectGroups.isEmpty {
-                        SectionHeader(text: "Groups")
+                    if !isSelectingPeople && !groups.isEmpty {
+                        SectionHeader(text: "Groups").padding(.top, 8)
                         VStack(spacing: 12) {
-                            ForEach(nonDirectGroups) { g in
+                            ForEach(groups) { g in
                                 Button { onSelectGroup(g) } label: {
                                     HStack(spacing: 12) {
                                         GroupIcon(name: g.name)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(g.name).font(.headline).foregroundStyle(AppTheme.brandTextColor)
-                                            Text("\(g.members.count) members").font(.caption).foregroundStyle(AppTheme.brandTextColor.opacity(0.7))
+                                            Text(g.name).font(.headline).foregroundStyle(.primary)
+                                            Text("\(g.members.count) members").font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer()
                                     }
                                     .padding(.horizontal)
-                                    .padding(.vertical, 14)
+                                    .padding(.vertical, 11)
                                     .background(AppTheme.card)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 }
@@ -498,11 +524,39 @@ private struct TargetPicker: View {
                         }
                     }
                 }
-                .padding(.vertical, 16)
+                .padding(.vertical, 10)
                 .padding(.horizontal)
             }
+
+            if isSelectingPeople {
+                Button(action: confirmSelectedFriends) {
+                    Text("Continue").font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+                        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .disabled(selectedFriendIds.count < 2)
+                .opacity(selectedFriendIds.count < 2 ? 0.55 : 1)
+                .padding()
+            } else {
+                Button(action: onReceipt) {
+                    HStack(spacing: 14) {
+                        if !textSize.isAccessibilitySize { PurchaseSymbol(name: "receipt") }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Split a receipt").font(.headline)
+                            Text("Choose a photo, paste an order or enter items.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .purchaseCard()
+                }
+                .accessibilityIdentifier("add.receipt")
+                .padding(.horizontal).padding(.vertical, 12)
+            }
         }
-        // .background(Color.orange)
+        .foregroundStyle(.primary)
+        .buttonStyle(.plain)
     }
 
     private var directExpenseTargets: [GroupMember] {
@@ -519,9 +573,9 @@ private struct TargetPicker: View {
 private struct SectionHeader: View {
     let text: String
     var body: some View {
-        Text(text.uppercased())
-            .font(.caption)
-            .foregroundStyle(AppTheme.chooseTargetTextColor.opacity(0.8))
+        Text(text)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, 4)
     }
 }

@@ -111,6 +111,29 @@ final class LegacyMoneyScreenTests: XCTestCase {
         XCTAssertEqual(store.expenses, [expense], "Reading the receipt must preserve the saved rows")
     }
 
+    func testDashboardOnlyShowsTheGroupHeadingWithVisibleGroups() async throws {
+        let store = makeStore()
+        let alex = GroupMember(name: "Alex")
+        let members = [store.currentUser, alex]
+        store.groups = [SpendingGroup(name: "Alex", members: members, isDirect: true)]
+        store.friends = []
+        store.expenses = []
+
+        let (window, previousWindow) = try makeWindow()
+        defer { window.isHidden = true; previousWindow?.makeKey() }
+        let dashboard = DashboardView().environmentObject(store)
+        let directOnly = try await render(dashboard, in: window, name: "Direct ledger only")
+        XCTAssertFalse(directOnly.localizedCaseInsensitiveContains("Your Groups"))
+        XCTAssertTrue(directOnly.localizedCaseInsensitiveContains("Add a friend"))
+
+        store.groups.append(SpendingGroup(name: "Weekend crew", members: members))
+        let withGroup = try await render(dashboard, in: window, name: "Named group and direct ledger")
+        XCTAssertTrue(withGroup.localizedCaseInsensitiveContains("Your Groups"))
+        XCTAssertTrue(withGroup.localizedCaseInsensitiveContains("Weekend crew"))
+        XCTAssertFalse(withGroup.localizedCaseInsensitiveContains("Alex"))
+        XCTAssertTrue(withGroup.localizedCaseInsensitiveContains("Use the Add button"))
+    }
+
     /// Ordinary model fixtures default to USD. Use the pre-currency shape to test upgrades.
     func testLegacyFriendsAndDashboardKeepCompactBalances() async throws {
         let store = makeStore()
@@ -136,7 +159,7 @@ final class LegacyMoneyScreenTests: XCTestCase {
         XCTAssertFalse(friendsText.contains("Legacy Dinner"), "Expense descriptions must never fill friend balance labels")
         XCTAssertFalse(friendsText.lowercased().contains("currency unknown"))
 
-        let dashboard = DashboardView(onGroupTap: { _ in }, onFriendTap: { _ in }, onExpenseTap: { _ in }).environmentObject(store)
+        let dashboard = DashboardView().environmentObject(store)
         let dashboardText = try await render(dashboard, in: window, name: "Legacy Dashboard")
         XCTAssertTrue(dashboardText.contains("TOTAL BALANCE"))
         XCTAssertFalse(dashboardText.lowercased().contains("currency unknown"))

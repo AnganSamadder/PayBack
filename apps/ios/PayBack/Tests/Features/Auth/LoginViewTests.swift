@@ -1,9 +1,22 @@
 import XCTest
 import SwiftUI
+import UIKit
 @testable import PayBack
 
 @MainActor
 final class LoginViewTests: XCTestCase {
+
+    // Install state/focus storage through SwiftUI before exercising rendering.
+    private func render<Content: View>(_ content: Content) {
+        let controller = UIHostingController(rootView: content)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        XCTAssertFalse(controller.view.subviews.isEmpty)
+        window.isHidden = true
+    }
 
     // MARK: - Rendering Tests
     // These tests ensure the view can be created and rendered in all states
@@ -19,7 +32,7 @@ final class LoginViewTests: XCTestCase {
         )
 
         // Access body to trigger view building
-        _ = view.body
+        render(view)
 
         XCTAssertNotNil(view)
     }
@@ -34,7 +47,7 @@ final class LoginViewTests: XCTestCase {
             onPrefillSignup: { _ in }
         )
 
-        _ = view.body
+        render(view)
         XCTAssertNotNil(view)
     }
 
@@ -48,7 +61,7 @@ final class LoginViewTests: XCTestCase {
             onPrefillSignup: { _ in }
         )
 
-        _ = view.body
+        render(view)
         XCTAssertNotNil(view)
     }
 
@@ -62,7 +75,7 @@ final class LoginViewTests: XCTestCase {
             onPrefillSignup: { _ in }
         )
 
-        _ = view.body
+        render(view)
         XCTAssertNotNil(view)
     }
 
@@ -76,7 +89,7 @@ final class LoginViewTests: XCTestCase {
             onPrefillSignup: { _ in }
         )
 
-        _ = view.body
+        render(view)
         XCTAssertNotNil(view)
     }
 
@@ -90,7 +103,7 @@ final class LoginViewTests: XCTestCase {
             onPrefillSignup: { _ in }
         )
 
-        _ = view.body
+        render(view)
         XCTAssertNotNil(view)
     }
 
@@ -105,7 +118,7 @@ final class LoginViewTests: XCTestCase {
             onPrefillSignup: { _ in }
         )
 
-        _ = view.body
+        render(view)
         XCTAssertNotNil(view)
     }
 
@@ -120,7 +133,7 @@ final class LoginViewTests: XCTestCase {
             onPrefillSignup: { _ in }
         )
 
-        _ = view.body
+        render(view)
         XCTAssertNotNil(view)
     }
 
@@ -170,8 +183,8 @@ final class LoginViewTests: XCTestCase {
             onBack: {}
         )
 
-        _ = codeView.body
-        _ = passwordView.body
+        render(codeView)
+        render(passwordView)
         XCTAssertNotNil(codeView)
         XCTAssertNotNil(passwordView)
     }
