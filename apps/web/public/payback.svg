@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>PayBack — Halves</title>
+  <defs>
+    <linearGradient id="bg" x1=".22" x2="0.72" y2="1">
+      <stop offset="0" stop-color="#072043"/>
+      <stop offset="1" stop-color="#020e21"/>
+    </linearGradient>
+    <linearGradient id="paper" x1=".22" x2="0.72" y2="1">
+      <stop offset="0" stop-color="#72ffc5"/>
+      <stop offset="1" stop-color="#18cfad"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#bg)" d="M0 0H256V256H0Z"/>
+  <g transform="rotate(-9 128 128)">
+    <path fill="url(#paper)" d="M53 59H122V172H53Q35 172 35 154V77Q35 59 53 59Z"/>
+    <path fill="#8edbff" d="M134 59H203Q221 59 221 77V154Q221 172 203 172H134Z"/>
+    <circle cx="128" cy="115" r="44" fill="#061e36"/>
+    <g transform="translate(128 115) scale(1.28)">
+    <path fill="none" stroke="#fff" stroke-linejoin="round" stroke-linecap="round" stroke-width="9" d="M12 -13C5 -20 -12 -18 -12 -8C-12 3 12 -3 12 8C12 18 -5 20 -12 13M0 -23V-17M0 17V23"/>
+  </g>
+    <circle cx="60" cy="115" r="8" fill="#061e36"/>
+    <circle cx="196" cy="115" r="8" fill="#061e36"/>
+  </g>
+  <path fill="none" stroke="#63ffd2" stroke-linejoin="round" stroke-linecap="round" stroke-width="14" d="M206 181Q166 222 101 211L124 198M101 211L120 231"/>
+</svg>
