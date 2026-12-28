@@ -117,7 +117,7 @@ final class CurrencyServiceTests: XCTestCase {
 
     func test_fetchRates_constructsValidURL() {
         let base = "USD"
-        let urlStr = "https://api.exchangerate.host/latest?base=\(base)"
+        let urlStr = "https://allratestoday.com/api/compat/exchangerate-host/latest?base=\(base)"
         let url = URL(string: urlStr)
 
         XCTAssertNotNil(url, "URL should be valid")
@@ -127,7 +127,7 @@ final class CurrencyServiceTests: XCTestCase {
     func test_fetchRates_URLWithSpecialCharacters() {
         // Test that URL encoding works properly
         let base = "EUR"
-        let urlStr = "https://api.exchangerate.host/latest?base=\(base)"
+        let urlStr = "https://allratestoday.com/api/compat/exchangerate-host/latest?base=\(base)"
         let url = URL(string: urlStr)
 
         XCTAssertNotNil(url)
@@ -227,7 +227,7 @@ final class CurrencyServiceTests: XCTestCase {
         let testCases = ["USD", "EUR", "GBP", "JPY", "CNY"]
 
         for base in testCases {
-            let urlStr = "https://api.exchangerate.host/latest?base=\(base)"
+            let urlStr = "https://allratestoday.com/api/compat/exchangerate-host/latest?base=\(base)"
             let url = URL(string: urlStr)
             XCTAssertNotNil(url, "Should construct valid URL for \(base)")
         }
@@ -378,7 +378,7 @@ final class CurrencyServiceTests: XCTestCase {
         ]
 
         for currency in commonCurrencies {
-            let urlStr = "https://api.exchangerate.host/latest?base=\(currency)"
+            let urlStr = "https://allratestoday.com/api/compat/exchangerate-host/latest?base=\(currency)"
             let url = URL(string: urlStr)
             XCTAssertNotNil(url, "Should construct valid URL for \(currency)")
         }
@@ -388,7 +388,7 @@ final class CurrencyServiceTests: XCTestCase {
         let obscureCurrencies = ["XAF", "XOF", "XPF", "BTC", "ETH", "XAU", "XAG"]
 
         for currency in obscureCurrencies {
-            let urlStr = "https://api.exchangerate.host/latest?base=\(currency)"
+            let urlStr = "https://allratestoday.com/api/compat/exchangerate-host/latest?base=\(currency)"
             let url = URL(string: urlStr)
             XCTAssertNotNil(url, "Should construct valid URL for \(currency)")
         }
@@ -595,7 +595,7 @@ final class CurrencyServiceTests: XCTestCase {
         let reservedChars = ["US&D", "EU?R", "GB#P", "JP=Y"]
 
         for code in reservedChars {
-            let urlStr = "https://api.exchangerate.host/latest?base=\(code)"
+            let urlStr = "https://allratestoday.com/api/compat/exchangerate-host/latest?base=\(code)"
             // URL may or may not be valid depending on encoding
             _ = URL(string: urlStr)
             // Just verify it doesn't crash
